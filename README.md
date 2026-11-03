@@ -433,6 +433,8 @@ Other projects
   `Write handoff` otherwise.
 - **Blockers first**, then the next step, then the state. Decisions and traps are
   folded under their names; a long section shows six items and `see more`.
+- **Nothing is cut.** A text wider than the panel wraps; a handoff taller than it
+  scrolls, with the wheel or, once the panel has the focus, the arrows.
 - **Other projects** under the same root open in the same panel, as
   `baton › radar` with a `Back` button. That view only reads: `/baton` writes the
   session's own project, never the one on screen.

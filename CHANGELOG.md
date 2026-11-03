@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.2 — 2026-11-03
+
+### Fixed
+- **The panel cut its texts with `…` and left no way to read the rest.** Every
+  item, the header's line and the buttons were fitted to one row, which a panel
+  beside the conversation is too narrow for. They now wrap, an item's lines under
+  its words and not under its marker, and a handoff taller than the panel scrolls.
+  The band above the prompt still keeps to its one row.
+
 ## 0.6.1 — 2026-10-25
 
 ### Fixed

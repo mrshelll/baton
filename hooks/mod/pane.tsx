@@ -1,6 +1,6 @@
 import type { ElementTable, RenderElement } from 'claude-code'
 import type { FoldedSlug, PanelData, PanelOther, PanelSection, PanelStrings, PaneView } from '../../types'
-import { cut, fill, GAP, oneLine, width } from './band'
+import { fill, GAP, oneLine, width } from './band'
 
 /**
  * The pane: the whole handoff, opened from the band (or on its own after a
@@ -8,15 +8,20 @@ import { cut, fill, GAP, oneLine, width } from './band'
  * status in icon and word, how the handoff was written and the action of the
  * moment; then the body by importance: blockers, next step, state; decisions
  * and traps folded; the other projects as links. Every word comes from
- * `data.strings`; this file only picks, fills and fits them.
+ * `data.strings`; this file only picks and fills them.
+ *
+ * Nothing here is cut: the pane exists to read the whole handoff, a text wider
+ * than it wraps and a tree taller than it scrolls, which the engine does.
  */
 
 /** The items a section shows before «see more». */
 export const MAX_ITEMS = 6
 /** What the terminal draws around a non-plain Button's label: `[ ` and ` ]`. */
 const BUTTON_CHROME = 4
-/** Items sit under their heading by this much. */
-const INDENT = '  '
+/** Items sit under their heading by this many cells. */
+const INDENT = 2
+/** The list marker baton.py starts an item with (`_marked` in `lib/output.py`), its space included. */
+const MARKER = /^(?:[-*+•]|\d{1,3}[.)]) /
 
 /** What the pane's Buttons run. Each one never throws. */
 export type PaneActions = {
@@ -67,21 +72,30 @@ function meta(data: PanelData, context: number | null): string {
   return oneLine(parts.join(' · '))
 }
 
-/** One row of data, its indent kept, cut to the pane: never wrapped out of it. */
-function Row(t: ElementTable<'terminal'>, text: string, columns: number, props: Record<string, unknown> = {}): RenderElement {
-  const indent = /^ */.exec(text)?.[0] ?? ''
-  return <t.Text wrap="truncate-end" {...props}>{cut(indent + oneLine(text), columns)}</t.Text>
+/** A text of the pane on one row, or wrapped over as many as it takes. */
+function Line(t: ElementTable<'terminal'>, text: string, props: Record<string, unknown> = {}): RenderElement {
+  return <t.Text wrap="wrap" {...props}>{oneLine(text)}</t.Text>
+}
+
+/** One item, its marker in a column of its own, so what wraps stays under the words. */
+function Item(t: ElementTable<'terminal'>, item: string): RenderElement {
+  const marker = MARKER.exec(item)?.[0] ?? ''
+  return (
+    <t.Box flexDirection="row" paddingLeft={INDENT}>
+      {marker !== '' && <t.Box flexShrink={0} width={width(marker)}><t.Text>{marker}</t.Text></t.Box>}
+      {Line(t, item.slice(marker.length))}
+    </t.Box>
+  )
 }
 
 /** The section's items: up to MAX_ITEMS, and «see more» for the rest unless pressed. */
-function items(t: ElementTable<'terminal'>, section: PanelSection, v: PaneView, s: PanelStrings, act: PaneActions, columns: number): RenderElement[] {
+function items(t: ElementTable<'terminal'>, section: PanelSection, v: PaneView, s: PanelStrings, act: PaneActions): RenderElement[] {
   const all = v.open.more.includes(section.slug)
   const shown = all ? section.items : section.items.slice(0, MAX_ITEMS)
-  const rows = shown.map(item => Row(t, `${INDENT}${item}`, columns))
+  const rows = shown.map(item => Item(t, item))
   if (shown.length < section.items.length) {
     rows.push(
-      <t.Box key={`baton:more-row:${section.slug}`} flexDirection="row">
-        <t.Text>{INDENT}</t.Text>
+      <t.Box key={`baton:more-row:${section.slug}`} flexDirection="row" paddingLeft={INDENT}>
         <t.Button key={`baton:more:${section.slug}`} label={s.see_more} plain dimColor onPress={() => act.more(section.slug)} />
       </t.Box>,
     )
@@ -109,7 +123,7 @@ function body(t: ElementTable<'terminal'>, data: PanelData, v: PaneView, act: Pa
     const fits = row.reduce((n, f) => n + width(f.label), 0) + GAP * (row.length - 1) <= columns
     out.push(
       <t.Box key={`baton:folded:${row[0]!.slug}`} flexDirection={fits ? 'row' : 'column'} gap={fits ? GAP : 0}>
-        {row.map(f => <t.Button key={`baton:fold:${f.slug}`} label={cut(f.label, columns)} plain onPress={() => act.toggle(f.slug)} />)}
+        {row.map(f => <t.Button key={`baton:fold:${f.slug}`} label={f.label} plain onPress={() => act.toggle(f.slug)} />)}
       </t.Box>,
     )
   }
@@ -124,20 +138,20 @@ function body(t: ElementTable<'terminal'>, data: PanelData, v: PaneView, act: Pa
       const slug = section.slug
       out.push(
         <t.Box key={`baton:section:${slug}`} flexDirection="column">
-          <t.Button key={`baton:fold:${slug}`} label={cut(counted, columns)} plain onPress={() => act.toggle(slug)} />
-          {items(t, section, v, s, act, columns)}
+          <t.Button key={`baton:fold:${slug}`} label={counted} plain onPress={() => act.toggle(slug)} />
+          {items(t, section, v, s, act)}
         </t.Box>,
       )
       continue
     }
     flush()
     const heading = section.urgent
-      ? Row(t, `⚠ ${counted}`, columns, { bold: true, color: 'warning' })
-      : Row(t, section.label, columns, { bold: true })
+      ? Line(t, `⚠ ${counted}`, { bold: true, color: 'warning' })
+      : Line(t, section.label, { bold: true })
     out.push(
       <t.Box key={`baton:section:${section.slug}`} flexDirection="column">
         {heading}
-        {items(t, section, v, s, act, columns)}
+        {items(t, section, v, s, act)}
       </t.Box>,
     )
   }
@@ -146,25 +160,25 @@ function body(t: ElementTable<'terminal'>, data: PanelData, v: PaneView, act: Pa
 }
 
 /** The other projects as links, each with its mode and age; a shared name says where each one is. */
-function others(t: ElementTable<'terminal'>, data: PanelData, act: PaneActions, columns: number): RenderElement | null {
+function others(t: ElementTable<'terminal'>, data: PanelData, act: PaneActions): RenderElement | null {
   const s = data.strings
   if (data.others.length === 0) return null
   const count = new Map<string, number>()
   for (const o of data.others) count.set(o.name, (count.get(o.name) ?? 0) + 1)
   return (
     <t.Box key="baton:others" flexDirection="column">
-      {Row(t, s.others, columns, { bold: true })}
+      {Line(t, s.others, { bold: true })}
       {data.others.map((o, i) => {
         const name = (count.get(o.name) ?? 0) > 1 ? `${o.name} (${o.where})` : o.name
         const label = oneLine(fill(s.other_line, { name, mode: o.mode === 'continue' ? s.mode_continue : s.mode_memory, age: o.age }))
-        return <t.Button key={`baton:project:${i}`} label={cut(label, columns)} plain onPress={() => act.open(o)} />
+        return <t.Button key={`baton:project:${i}`} label={label} plain onPress={() => act.open(o)} />
       })}
     </t.Box>
   )
 }
 
 /**
- * The pane for `data`, fitted to `columns`. With `view.project` set it is
+ * The pane for `data`, laid out for `columns`. With `view.project` set it is
  * another project's (`otherName`): `baton › name` and Volver, no action on
  * the session (writing or clearing would be this session's, not that
  * project's), so no hint that leads to one either; no context figure and no
@@ -184,17 +198,17 @@ export function pane(
   const room = Math.max(1, Math.floor(columns))
   const isOther = view.project !== null
   const st = status(data)
-  const statusText = cut(oneLine(st.text), room)
-  const titleRoom = Math.max(1, room - width(statusText) - 1)
+  const statusText = oneLine(st.text)
   const title = isOther
     ? fill(s.breadcrumb, { project: oneLine(otherName ?? data.project?.name ?? '') })
     : data.project
       ? fill(s.title, { project: oneLine(data.project.name) })
       : 'baton'
+  // The title and the status side by side when both fit whole; else one under the other.
+  const headFits = width(title) + 1 + width(statusText) <= room
   const line = meta(data, isOther ? null : context)
   const primary = st.ready ? 'newSession' : 'writeHandoff'
   const labels = { newSession: oneLine(s.action_new_session), writeHandoff: oneLine(s.action_write) }
-  const buttonRoom = Math.max(1, room - BUTTON_CHROME)
   const press = { newSession: act.newSession, writeHandoff: act.writeHandoff }
   const keys = { newSession: 'baton:pane:new-session', writeHandoff: 'baton:pane:write' }
   const secondary = primary === 'newSession' ? 'writeHandoff' : 'newSession'
@@ -202,20 +216,20 @@ export function pane(
   const actionsFit = BUTTON_CHROME + width(labels[primary]) + GAP + width(labels[secondary]) <= room
   const handoff = data.handoff
   const sections = body(t, data, view, act, room)
-  const links = isOther ? null : others(t, data, act, room)
+  const links = isOther ? null : others(t, data, act)
   return (
     <Box key="baton:pane" flexDirection="column">
-      <Box flexDirection="row" justifyContent="space-between" gap={1}>
-        {Row(t, title, titleRoom, { bold: true })}
-        <Text wrap="truncate-end" color={st.tone}>{statusText}</Text>
+      <Box key="baton:head" flexDirection={headFits ? 'row' : 'column'} justifyContent={headFits ? 'space-between' : 'flex-start'} gap={headFits ? 1 : 0}>
+        {Line(t, title, { bold: true })}
+        {Line(t, statusText, { color: st.tone })}
       </Box>
-      {line !== '' && Row(t, line, room, { dimColor: true })}
+      {line !== '' && Line(t, line, { dimColor: true })}
       <Box flexDirection={actionsFit ? 'row' : 'column'} gap={actionsFit ? GAP : 0}>
         {isOther
-          ? <Button key="baton:back" label={cut(oneLine(s.back), buttonRoom)} onPress={act.back} />
+          ? <Button key="baton:back" label={oneLine(s.back)} onPress={act.back} />
           : [
-              <Button key={keys[primary]} label={cut(labels[primary], buttonRoom)} variant="primary" onPress={press[primary]} />,
-              <Button key={keys[secondary]} label={cut(labels[secondary], room)} plain onPress={press[secondary]} />,
+              <Button key={keys[primary]} label={labels[primary]} variant="primary" onPress={press[primary]} />,
+              <Button key={keys[secondary]} label={labels[secondary]} plain onPress={press[secondary]} />,
             ]}
       </Box>
       {handoff?.stale === true && <Box marginTop={1}><Text wrap="wrap" color="warning">{s.stale}</Text></Box>}
@@ -227,7 +241,7 @@ export function pane(
       )}
       {!handoff && data.error === null && (
         <Box key="baton:empty" flexDirection="column" marginTop={1}>
-          {Row(t, data.project ? s.empty_title : s.no_project_title, room, { bold: true })}
+          {Line(t, data.project ? s.empty_title : s.no_project_title, { bold: true })}
           {!isOther && <Text wrap="wrap" dimColor>{data.project ? s.empty_hint : s.no_project_hint}</Text>}
         </Box>
       )}

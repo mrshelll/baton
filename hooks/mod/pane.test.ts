@@ -290,13 +290,13 @@ test('body: Bloqueos with ⚠ and its count, then Siguiente paso, then Estado; d
   expect(decisions).toBeGreaterThan(state!)
   expect(traps).toBeGreaterThan(decisions!)
   expect(await ui.find({ type: 'Text', text: '⚠ Bloqueos (2)' })).toMatchObject({ props: { color: 'warning' } })
-  expect(drawn).toContain('  1. ¿seguimos con A o con B?')
-  expect(drawn).toContain('  2. falta la clave de staging')
-  expect(drawn).toContain('  • terminar pay.ts:40')
-  expect(drawn).toContain('  • Migración a medias.')
+  expect(drawn).toContain('¿seguimos con A o con B?')
+  expect(drawn).toContain('falta la clave de staging')
+  expect(drawn).toContain('terminar pay.ts:40')
+  expect(drawn).toContain('Migración a medias.')
   // Folded: named and counted, their items not drawn.
-  expect(drawn).not.toContain('  - usar X -- porque Y')
-  expect(drawn).not.toContain('  - no tocar el seed')
+  expect(drawn).not.toContain('usar X -- porque Y')
+  expect(drawn).not.toContain('no tocar el seed')
 })
 
 test('a folded section opens on a press and folds again on the next; one level only', async ($, on) => {
@@ -305,15 +305,15 @@ test('a folded section opens on a press and folds again on the next; one level o
   const ui = await mount($)
   await ui.press({ key: 'baton:fold:decisions' })
   let drawn = words(await ui.drawn())
-  expect(drawn).toContain('  - usar X -- porque Y')
+  expect(drawn).toContain('usar X -- porque Y')
   expect(drawn).toContain('Decisiones y su porqué (1)')
-  expect(drawn).not.toContain('  - no tocar el seed')
+  expect(drawn).not.toContain('no tocar el seed')
   await ui.press({ key: 'baton:fold:traps' })
   drawn = words(await ui.drawn())
-  expect(drawn).toContain('  - no tocar el seed')
+  expect(drawn).toContain('no tocar el seed')
   await ui.press({ key: 'baton:fold:decisions' })
   drawn = words(await ui.drawn())
-  expect(drawn).not.toContain('  - usar X -- porque Y')
+  expect(drawn).not.toContain('usar X -- porque Y')
   expect(drawn).toContain('▸ Decisiones y su porqué (1)')
 })
 
@@ -323,14 +323,14 @@ test(`a section of more than ${6} items shows ${6} and «ver más»; the press s
   await load($, w)
   const ui = await mount($)
   let drawn = words(await ui.drawn())
-  expect(drawn.filter(t => t.startsWith('  • state '))).toHaveLength(6)
-  expect(drawn).not.toContain('  • state 7')
+  expect(drawn.filter(t => t.startsWith('state '))).toHaveLength(6)
+  expect(drawn).not.toContain('state 7')
   expect(await ui.find({ key: 'baton:more:state' })).toMatchObject({ type: 'Button', props: { label: 'ver más' } })
   // Exactly six: no «ver más».
   expect(await ui.find({ key: 'baton:more:next' })).toBeUndefined()
   await ui.press({ key: 'baton:more:state' })
   drawn = words(await ui.drawn())
-  expect(drawn.filter(t => t.startsWith('  • state '))).toHaveLength(9)
+  expect(drawn.filter(t => t.startsWith('state '))).toHaveLength(9)
   expect(await ui.find({ key: 'baton:more:state' })).toBeUndefined()
 })
 
@@ -340,9 +340,9 @@ test('a long folded section, opened, still keeps to six until «ver más»: two 
   const ui = await mount($)
   expect(await ui.find({ key: 'baton:fold:traps' })).toMatchObject({ props: { label: '▸ Trampas (8)' } })
   await ui.press({ key: 'baton:fold:traps' })
-  expect(words(await ui.drawn()).filter(t => t.startsWith('  • traps '))).toHaveLength(6)
+  expect(words(await ui.drawn()).filter(t => t.startsWith('traps '))).toHaveLength(6)
   await ui.press({ key: 'baton:more:traps' })
-  expect(words(await ui.drawn()).filter(t => t.startsWith('  • traps '))).toHaveLength(8)
+  expect(words(await ui.drawn()).filter(t => t.startsWith('traps '))).toHaveLength(8)
 })
 
 test('stale: «⚠ Traspaso viejo…» in the warning color, with its icon and its words', async ($, on) => {
@@ -546,30 +546,59 @@ test('a folded section opened in one project is folded again in the next', async
 for (const [name, face] of Object.entries({
   ready: faces.ready(ES), threshold: faces.threshold(ES), none: faces.none(ES), error: faces.error(ES), normal: ES, stale: faces.stale(ES), en: EN,
 })) {
-  test(`${name}: no Button has a hotkey; every row of the handoff and the header keeps to one line`, async ($, on) => {
+  test(`${name}: no Button has a hotkey; nothing is cut, it wraps`, async ($, on) => {
     const w = world(on, face)
     await load($, w)
     const ui = await mount($)
     const buttons = await ui.findAll({ type: 'Button' })
     expect(buttons.length).toBeGreaterThan(0)
     for (const button of buttons) expect(button.props.hotkey).toBeUndefined()
-    // Only the mod's own prose (a hint, an error, the stale warning) may wrap, inside the pane.
-    for (const text of await ui.findAll({ type: 'Text' })) expect(['truncate-end', 'wrap']).toContain(text.props.wrap)
+    // Nothing is cut: what does not fit the pane wraps inside it, or is the marker that never needs to.
+    for (const text of await ui.findAll({ type: 'Text' })) expect(text.props.wrap).not.toBe('truncate-end')
     for (const text of words(await ui.drawn())) expect(text).not.toMatch(/\p{Extended_Pictographic}(?<![✓⚠▸·])/u)
   })
 }
 
-test('a narrow pane cuts long rows with … and keeps the status whole', async ($, on) => {
-  const long = { ...ES, handoff: { ...ES.handoff!, sections: [{ slug: 'next' as const, label: 'Siguiente paso', items: [`• ${'x'.repeat(80)}`], urgent: false }] } }
+test('a narrow pane cuts nothing: every long text is whole and wraps, under its own marker', async ($, on) => {
+  const longItem = `• ${'palabra '.repeat(30).trim()}`
+  const longName = 'un proyecto con un nombre muy largo que no cabe'
+  const long: PanelData = {
+    ...ES,
+    project: { ...ES.project!, name: longName },
+    others: [{ name: longName, rel: 'c/largo', where: 'c/largo', mode: 'memory', age: 'hace 2 d' }],
+    handoff: { ...ES.handoff!, sections: [{ slug: 'next', label: 'Siguiente paso', items: [longItem, '12. numerado', 'sin marcador'], urgent: false }] },
+  }
   const w = world(on, faces.ready(long))
   await load($, w)
   const ui = await mount($, { bodyColumns: 30 })
-  for (const text of words(await ui.drawn())) expect(Array.from(text).length).toBeLessThanOrEqual(30)
+  const drawn = words(await ui.drawn())
+  expect(drawn.some(t => t.includes('…'))).toBe(false)
+  // The header: the title, the status and the meta line, each whole.
+  expect(await ui.find({ type: 'Text', text: `baton · ${longName}` })).toMatchObject({ props: { wrap: 'wrap', bold: true } })
+  expect(await ui.find({ type: 'Text', text: '✓ Traspaso listo' })).toMatchObject({ props: { wrap: 'wrap' } })
+  expect(await ui.find({ type: 'Text', text: /^memoria · escrito hace 3 min, al compactar · 42 líneas · contexto 8 %$/ })).toMatchObject({ props: { wrap: 'wrap' } })
+  // An item: the marker in a column of its own, the body wrapping beside it.
+  expect(drawn).toContain('palabra '.repeat(30).trim())
+  expect(await ui.find({ type: 'Text', text: 'palabra '.repeat(30).trim() })).toMatchObject({ props: { wrap: 'wrap' } })
+  expect(drawn).toContain('• ')
+  expect(drawn).toContain('12. ')
+  expect(drawn).toContain('numerado')
+  expect(drawn).toContain('sin marcador')
   // Too narrow for both side by side: the actions go one under the other, neither cut.
   expect(await ui.find({ key: 'baton:pane:new-session' })).toMatchObject({ props: { label: 'Sesión nueva' } })
   expect(await ui.find({ key: 'baton:pane:write' })).toMatchObject({ props: { label: 'Escribir traspaso' } })
-  expect(await ui.find({ type: 'Text', text: '✓ Traspaso listo' })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /^  • x+…$/ })).toMatchObject({ props: { wrap: 'truncate-end' } })
+  // Another project's link, whole as well.
+  expect(await ui.find({ key: 'baton:project:0' })).toMatchObject({ props: { label: `${longName} · memoria · hace 2 d` } })
+})
+
+test('the header keeps the title and the status on one row when both fit', async ($, on) => {
+  const w = world(on, faces.ready(ES))
+  await load($, w)
+  const ui = await mount($, { bodyColumns: 100 })
+  const title = await ui.find({ type: 'Text', text: 'baton · proyecto uno' })
+  expect(title).toBeDefined()
+  const row = await ui.find({ key: 'baton:head' })
+  expect(row).toMatchObject({ props: { flexDirection: 'row', justifyContent: 'space-between' } })
 })
 
 test('on desktop the pane is left to the engine', async ($, on) => {

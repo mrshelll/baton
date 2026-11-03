@@ -434,6 +434,9 @@ Otros proyectos
 - **Primero los bloqueos**, luego el siguiente paso, luego el estado. Decisiones y
   trampas van plegadas bajo su nombre; una sección larga muestra seis puntos y
   `ver más`.
+- **No se corta nada.** Un texto más ancho que el panel sigue en la línea
+  siguiente; un traspaso más alto se desplaza con la rueda o, con el foco en el
+  panel, con las flechas.
 - **Los otros proyectos** de la misma raíz se abren en el mismo panel, como
   `baton › radar` con un botón `Volver`. Esa vista solo lee: `/baton` escribe el
   proyecto de la sesión, nunca el que está en pantalla.
