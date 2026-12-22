@@ -110,6 +110,7 @@ def _session_start(entry: dict, paths: storage.Paths, cfg, root, found) -> tuple
     # With the mod, the panel shows what the receipt showed; the handoff still
     # goes to the model.
     receipt = cfg["receipt"] and not (_mod_active(entry, cfg) or _mod_expected(entry, paths))
+    session = entry.get("session_id") or ""
 
     # On /clear an active project survives only when a compaction asked for it
     # (see `main`), so one here is that one: it is delivered the way `baton.py
@@ -120,7 +121,8 @@ def _session_start(entry: dict, paths: storage.Paths, cfg, root, found) -> tuple
         kpaths = storage.Paths(kept.path, document_rel=kcfg["document"])
         if kpaths.document.is_file():
             payload, mode = _deliver(kpaths, kept.rel, output.load_strings(kcfg["language"]),
-                                     source, receipt, cfg["receipt_lines"])
+                                     source, receipt, cfg["receipt_lines"],
+                                     session=session)
             return payload, f"injected {mode} mode for {kept.name}, kept after the compaction"
 
     strings = output.load_strings(cfg["language"])
@@ -140,14 +142,20 @@ def _session_start(entry: dict, paths: storage.Paths, cfg, root, found) -> tuple
         return payload, f"index injected: {len(found.projects)} projects"
 
     payload, mode = _deliver(paths, str(paths.document.relative_to(paths.root)), strings,
-                             source, receipt, cfg["receipt_lines"], index, cards)
+                             source, receipt, cfg["receipt_lines"], index, cards,
+                             session=session)
+    if "hookSpecificOutput" not in payload:
+        return payload, "silent: this conversation already holds the handoff"
     return payload, f"injected {mode} mode"
 
 
 def _deliver(paths: storage.Paths, source_label: str, strings: dict, source: str,
-             receipt: bool, receipt_lines: int, index: str = "", cards=()):
+             receipt: bool, receipt_lines: int, index: str = "", cards=(), session: str = ""):
     """`(payload, mode)`: the handoff at `paths` wrapped for the model, with its
-    receipt when `receipt`."""
+    receipt when `receipt`.
+
+    A resumed conversation that already holds this same handoff gets the receipt
+    alone: a second copy would tell it, mid-task, to greet and wait."""
     text = paths.document.read_text(encoding="utf-8", errors="replace")
     mode = document.read_mode(text)
     fields = document.read_fields(text)
@@ -155,12 +163,14 @@ def _deliver(paths: storage.Paths, source_label: str, strings: dict, source: str
     notice = gitinfo.freshness(paths.root, fields.get("date"), fields.get("branch", ""),
                                fields.get("commit", ""), strings).notice()
 
+    fingerprint = document.fingerprint(text, strings["context_section"])
+    held = (source == "resume" and not index
+            and storage.delivered_in(paths, fingerprint, session, mode))
+
     # A compaction is not a new session: counting it would fire the "I already
     # gave you this" notice for something the user never did.
     repeat = storage.record_delivery(
-        paths, document.fingerprint(text, strings["context_section"]),
-        count=(source != "compact"),
-    )
+        paths, fingerprint, count=(source != "compact" and not held), session_id=session, mode=mode)
 
     context = output.wrap(
         body=document.extract_body(text, strings["context_section"]) or text,
@@ -168,8 +178,10 @@ def _deliver(paths: storage.Paths, source_label: str, strings: dict, source: str
         freshness_notice=notice, repeat=repeat, strings=strings, index=index,
     )
 
-    payload = {"hookSpecificOutput": {"hookEventName": "SessionStart",
-                                      "additionalContext": context}}
+    payload = {}
+    if not held:
+        payload["hookSpecificOutput"] = {"hookEventName": "SessionStart",
+                                         "additionalContext": context}
     if receipt:
         # The receipt is the cheapest way to turn a silent failure into a
         # visible one: if this line is missing, the hook did not fire. It also
@@ -180,7 +192,7 @@ def _deliver(paths: storage.Paths, source_label: str, strings: dict, source: str
         payload["systemMessage"] = output.receipt(
             document_text=text, mode=mode, strings=strings, cards=cards,
             stale=bool(notice), max_lines=receipt_lines,
-            lines=len(context.splitlines()))
+            lines=len(context.splitlines()), held=held)
     return payload, mode
 
 
@@ -314,20 +326,37 @@ def _mod_expected(entry: dict, paths: storage.Paths) -> bool:
             and _under_repl() and storage.mod_seen(paths, MOD_SEEN_DAYS))
 
 
-def _export_session_root() -> None:
-    """Hands the session's folder to the Bash tool, where the skill runs
-    `baton.py`: Claude Code gives it to the hooks (CLAUDE_PROJECT_DIR) and not
-    to Bash, whose `cd` may have moved into a repo of its own. A SessionStart
-    hook's CLAUDE_ENV_FILE is sourced before each Bash command. Never raises."""
+def _export_session(entry: dict) -> None:
+    """Hands the session's folder and id to the Bash tool, where the skill runs
+    `baton.py`: Claude Code gives them to the hooks (CLAUDE_PROJECT_DIR, the
+    payload) and not to Bash, whose `cd` may have moved into a repo of its own.
+    A SessionStart hook's CLAUDE_ENV_FILE is sourced before each Bash command,
+    and a /clear, which changes the id, brings a SessionStart. Never raises."""
     env_file = os.environ.get("CLAUDE_ENV_FILE")
-    started = os.environ.get("CLAUDE_PROJECT_DIR")
-    if not (env_file and started):
+    values = {"BATON_PROJECT_DIR": os.environ.get("CLAUDE_PROJECT_DIR"),
+              "BATON_SESSION_ID": entry.get("session_id")}
+    lines = [f"export {name}={shlex.quote(value)}\n"
+             for name, value in values.items() if isinstance(value, str) and value]
+    if not (env_file and lines):
         return
     try:
         with open(env_file, "a", encoding="utf-8") as f:
-            f.write(f"export BATON_PROJECT_DIR={shlex.quote(started)}\n")
+            f.writelines(lines)
     except (OSError, ValueError):  # ValueError: a path the file cannot encode
         pass
+
+
+def _forget_delivery(entry: dict, root) -> None:
+    """The compaction about to run takes the handoff out of this conversation.
+
+    Before it and not after, when the SessionStart may already have delivered the
+    handoff again. In the project the session started in too: that is where a
+    resume looks, wherever the shell stands now."""
+    roots = {root}
+    if os.environ.get("CLAUDE_PROJECT_DIR"):
+        roots.add(storage.project_root(os.environ["CLAUDE_PROJECT_DIR"]))
+    for folder in roots:
+        storage.forget_delivery(storage.Paths(folder), entry.get("session_id") or "")
 
 
 def _write_compaction_block(entry: dict, dest) -> tuple[bool, str]:
@@ -360,8 +389,9 @@ def _write_compaction_block(entry: dict, dest) -> tuple[bool, str]:
     result = handoff.write_if_fits(wpaths, built, dest.cfg)
     if result != "written":
         return False, f"compaction block rejected: {result}"
-    storage.mark_compact_written(
-        wpaths, session, document.fingerprint(built.final, strings["context_section"]))
+    fingerprint = document.fingerprint(built.final, strings["context_section"])
+    storage.mark_compact_written(wpaths, session, fingerprint)
+    storage.note_author(wpaths, session, fingerprint, document.SAFE_MODE)
     forced = f", the block asked for {asked}" if asked != document.SAFE_MODE else ""
     return True, f"handoff written from compaction{dest.label} in memory mode{forced}"
 
@@ -547,18 +577,18 @@ def _stop(entry: dict, paths: storage.Paths, cfg, root, found) -> tuple[dict, st
     reading, state = _measure(entry, cfg, root,
                               storage.read_window(paths, entry.get("session_id") or ""))
 
-    if storage.has_pending(target, cfg["cooldown_minutes"]):
+    if storage.has_pending(target, cfg["cooldown_minutes"], entry.get("session_id") or ""):
         storage.save_window(paths, state)
         # Consumed BEFORE asking: if something fails afterwards, at worst one
         # request is lost. The other way round it would ask in a loop, which is
         # far worse.
-        storage.consume_pending(target)
+        storage.consume_pending(target, entry.get("session_id") or "")
         return ({
             "decision": "block",
             "reason": (
-                "baton: this session has just been compacted, so the compaction summary is "
-                "still fresh in your context and this is the best moment to bring the "
-                "handoff up to date.\n\n"
+                "baton: this session was compacted and the compaction left no handoff. The "
+                "compaction summary is in your context, so bring the handoff up to date "
+                "from it and from what happened since.\n\n"
                 + (f"This session's active project is `{label}`; the handoff goes there, and "
                    "the commands below already target it.\n\n" if label else "")
                 + "Write the handoff now following the `baton` skill: ask for the context with "
@@ -643,7 +673,11 @@ def main() -> int:
             return 0
 
         if event == "session-start":
-            _export_session_root()
+            _export_session(entry)
+        elif event in ("pre-compact", "post-compact") and entry.get("agent_id"):
+            # A subagent's compaction is its own: its summary is not the
+            # session's, and must not replace the session's handoff.
+            return 0
 
         # Never from os.getcwd(): a hook's working directory is not reliable.
         # Never from CLAUDE_SESSION_ID either: it is not guaranteed. And from
@@ -653,6 +687,8 @@ def main() -> int:
         # Resolved before the config on purpose, so the log still gets written
         # if `config.load` blows up on a corrupt file.
         paths = storage.Paths(root)
+        if event == "pre-compact":
+            _forget_delivery(entry, root)
         cfg = config.load(root)
         paths = storage.Paths(root, document_rel=cfg["document"])
         found = projects.discover(root, depth=cfg["discovery"]["depth"],

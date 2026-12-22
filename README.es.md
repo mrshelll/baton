@@ -4,7 +4,7 @@
 
 *[English](README.md) · **Español***
 
-[![tests](https://img.shields.io/badge/tests-654-brightgreen)](tests/)
+[![tests](https://img.shields.io/badge/tests-671-brightgreen)](tests/)
 [![python](https://img.shields.io/badge/python-3%20stdlib-blue)](#requisitos)
 [![licencia](https://img.shields.io/badge/licencia-MIT-lightgrey)](LICENSE)
 
@@ -128,7 +128,7 @@ sequenceDiagram
     U->>CC: trabajas
     CC->>B: PostToolBatch (tras un lote de herramientas)
     B->>B: lee el transcript, 61 % de la ventana
-    B-->>CC: "no empieces una tarea nueva"
+    B-->>CC: "termina esta tarea, no empieces otra por tu cuenta"
     CC->>B: Stop (fin del turno, nada en marcha)
     B->>B: 66 %, pasado el umbral del 65 %
     B-->>U: en pantalla, contexto al 66 %
@@ -140,7 +140,7 @@ sequenceDiagram
 ```
 
 - **Al 60 %**, tras un lote de herramientas, se le dice al modelo una sola vez que
-  no empiece una tarea nueva y termine la que tiene en curso.
+  termine la tarea que tiene en curso y no empiece otra por su cuenta.
 - **Al 65 %**, al terminar el turno —el único momento en que no hay nada en
   marcha, ni herramientas ni subagentes—, baton le pide al modelo que **te
   pregunte**, en una línea, si escribe el traspaso. No se escribe nada hasta que
@@ -315,9 +315,11 @@ También detecta que el commit desapareció (rebase o squash). **Nunca caduca**:
 proyecto parado dos semanas no invalida su traspaso, solo hay que saber que es
 viejo. Y si no hay nada que decir, no gasta ni una línea.
 
-**También avisa cuando se repite.** Un traspaso que llega a una sesión que ya lo
-recibió viene con la cuenta y la fecha de la última vez. El trabajo que no ha
-avanzado no es novedad, y sin esa línea la sesión nueva lo lee como si lo fuera.
+**También avisa cuando se repite.** Un traspaso que ya se entregó viene con la
+cuenta y la fecha de la última vez. El trabajo que no ha avanzado no es novedad, y
+sin esa línea la sesión nueva lo lee como si lo fuera. Una conversación que
+reanudas no lo recibe si ya lo tiene, porque lo recibió o lo escribió y no ha
+compactado desde entonces.
 
 ## Qué ves al arrancar una sesión
 
@@ -479,7 +481,7 @@ pregunta del umbral.
 
 **Junto a otros mods.** El espacio sobre el prompt es compartido, y baton no
 dibuja nada ahí mientras hay una encuesta.
-[`agents-panel`](https://github.com/mrshelll/agents-panel) 0.3.0 y baton comparten
+[`agents-panel`](https://github.com/mrshelll/agents-panel) 0.4.1 y baton comparten
 un recuadro con una sección cada uno, las dos siempre visibles: agentes primero,
 baton después y una raya tenue entre ellas, en cualquier orden de carga.
 
@@ -493,15 +495,11 @@ baton después y una raya tenue entre ellas, en cualquier orden de carga.
 ╰──────────────────────────────────────────────────────────────────────╯
 ```
 
-Las versiones anteriores de `agents-panel` ceden la franja entera cuando algo se
-dibuja debajo, así que según el orden de carga su recuadro desaparece: actualiza a
-0.3.0. Una tarjeta de `clear-questions` sigue mandando: mientras hay una pregunta,
-`agents-panel` se aparta como siempre. Que el recuadro de baton siga ahí depende
-del orden en que corren los dos. Con `clear-questions` debajo de baton en la
-cadena, baton recibe la tarjeta y dibuja su propio recuadro debajo. En el otro
-orden, `clear-questions` 0.2.0 devuelve su tarjeta sin dejar dibujar a los mods
-de debajo, así que el recuadro de baton desaparece mientras está la pregunta y
-vuelve cuando la respondes.
+Claude Code da ahora a cada mod su propia fila en ese espacio y no se la enseña a
+los demás, así que un `agents-panel` anterior sigue funcionando, pero con su propio
+recuadro encima del de baton: actualiza los dos para que compartan uno. Una tarjeta
+de otro mod, como la de `clear-questions`, va encima del recuadro compartido. Un Claude Code anterior a ese
+cambio dibuja los dos recuadros por separado.
 
 ## Instalación
 
@@ -726,7 +724,7 @@ Todo es opcional. `~/.claude/baton.json` para tu preferencia general,
 | `limits.tokens` | `1700` | Informativa, no rechaza por sí sola |
 | `document` | `.baton/HANDOFF.md` | Relativa a la raíz; sin `..` ni absolutas |
 | `history_max` | `10` | Versiones previas guardadas; `0` desactiva |
-| `inject_on` | los cinco | En qué arranques se inyecta |
+| `inject_on` | los cinco | En qué arranques se inyecta; un `resume` que ya lo tiene no lo recibe |
 | `cooldown_minutes` | `30` | Mínimo entre dos peticiones automáticas |
 | `receipt` | `true` | Si baton imprime algo en pantalla al arrancar la sesión |
 | `receipt_lines` | `12` | Líneas que el recibo añade bajo la primera; `0` deja solo la primera |
@@ -911,7 +909,7 @@ La franja y el panel necesitan un Claude Code que cargue mods (hecho sobre
 ./tests/run.sh
 ```
 
-654 tests con `unittest` de la stdlib: **sin Claude Code y sin instalar nada**. Los
+671 tests con `unittest` de la stdlib: **sin Claude Code y sin instalar nada**. Los
 de hooks invocan el script como subproceso con stdin JSON, igual que el harness,
 porque es la única forma de cubrir el contrato real. Los proyectos temporales se
 crean bajo una ruta con espacio y tilde, para que el caso raro sea el caso base.

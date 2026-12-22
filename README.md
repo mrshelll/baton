@@ -4,7 +4,7 @@
 
 ***English** · [Español](README.es.md)*
 
-[![tests](https://img.shields.io/badge/tests-654-brightgreen)](tests/)
+[![tests](https://img.shields.io/badge/tests-671-brightgreen)](tests/)
 [![python](https://img.shields.io/badge/python-3%20stdlib-blue)](#requirements)
 [![licence](https://img.shields.io/badge/licence-MIT-lightgrey)](LICENSE)
 
@@ -127,7 +127,7 @@ sequenceDiagram
     U->>CC: you work
     CC->>B: PostToolBatch (after a batch of tools)
     B->>B: reads the transcript, 61% of the window
-    B-->>CC: "do not start a new task"
+    B-->>CC: "finish this task, start no other on your own"
     CC->>B: Stop (end of turn, nothing running)
     B->>B: 66%, past the 65% threshold
     B-->>U: on screen, context at 66%
@@ -138,8 +138,8 @@ sequenceDiagram
     U->>CC: you open a new session
 ```
 
-- **At 60%**, after a batch of tools, the model is told once not to start a new
-  task and to finish the one in progress.
+- **At 60%**, after a batch of tools, the model is told once to finish the task
+  in progress and not to start another one on its own.
 - **At 65%**, when the turn ends — the one moment nothing is running, no tool and
   no subagent — baton asks the model to **ask you**, in one line, whether to write
   the handoff. Nothing is written until you answer. Say no and it will not ask
@@ -313,10 +313,11 @@ It also detects that the commit is gone (rebase or squash). **It never expires**
 a project idle for two weeks doesn't invalidate its handoff, you just need to
 know it is old. And when there is nothing to say, it spends no lines.
 
-**It also says when it is repeating itself.** A handoff that reaches a session
-which already received it arrives with the count and the date of the last time.
-Work that has not moved is not news, and without that line the new session reads
-it as though it were.
+**It also says when it is repeating itself.** A handoff that was already delivered
+arrives with the count and the date of the last time. Work that has not moved is
+not news, and without that line the new session reads it as though it were. A
+conversation you resume does not get it at all when it already holds it, because
+it received it or wrote it and has not compacted since.
 
 ## What you see when a session starts
 
@@ -475,7 +476,7 @@ receipt and the threshold ask.
 
 **Next to other mods.** The space above the prompt is shared, and baton draws
 nothing there while a survey is up.
-[`agents-panel`](https://github.com/mrshelll/agents-panel) 0.3.0 and baton share
+[`agents-panel`](https://github.com/mrshelll/agents-panel) 0.4.1 and baton share
 one box with a section each, both always visible: agents first, baton second, a
 dim rule between them, in either load order.
 
@@ -489,14 +490,11 @@ dim rule between them, in either load order.
 ╰──────────────────────────────────────────────────────────────────────╯
 ```
 
-Earlier versions of `agents-panel` give up the whole band when something is drawn
-under them, so depending on load order their box disappears: update to 0.3.0. A
-`clear-questions` card still comes first: while a question is up, `agents-panel`
-steps aside as it always did. Whether baton's box stays depends on the order the
-two run in. With `clear-questions` below baton in the chain, baton gets the card
-and draws its own box under it. In the other order, `clear-questions` 0.2.0
-returns its card without letting the mods below it draw, so baton's box is gone
-while the question is up and comes back once it is answered.
+Claude Code now gives each mod its own row there and shows it to no other, so an
+earlier `agents-panel` still works but keeps a box of its own above baton's:
+update both to share one. A card from another mod, such as `clear-questions`,
+goes above the shared box. A Claude Code from before that change draws the two
+boxes apart.
 
 ## Install
 
@@ -719,7 +717,7 @@ All optional. `~/.claude/baton.json` for your general preference,
 | `limits.tokens` | `1700` | Informational, never rejects alone |
 | `document` | `.baton/HANDOFF.md` | Relative to the root; no `..`, no absolutes |
 | `history_max` | `10` | Previous versions kept; `0` disables |
-| `inject_on` | all five | Which session starts get the handoff |
+| `inject_on` | all five | Which session starts get the handoff; a `resume` that already holds it does not |
 | `cooldown_minutes` | `30` | Minimum between automatic requests |
 | `receipt` | `true` | Whether baton prints anything on screen at session start |
 | `receipt_lines` | `12` | Lines the receipt may add under the first; `0` for the first line alone |
@@ -899,7 +897,7 @@ The band and the panel need a Claude Code that loads mods (built against
 ./tests/run.sh
 ```
 
-654 tests on the stdlib's `unittest`: **no Claude Code, nothing to install**. The
+671 tests on the stdlib's `unittest`: **no Claude Code, nothing to install**. The
 hook tests invoke the script as a subprocess with JSON on stdin, exactly like the
 harness, because that is the only way to cover the real contract. Temporary
 projects are created under a path with a space and an accent, so the awkward case

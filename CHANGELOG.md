@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.6.4 — 2026-12-21
+
+### Fixed
+- **baton and `agents-panel` drew two boxes instead of one, baton first.** Claude
+  Code now asks each mod for its own row above the prompt and shows it to no
+  other, so neither found the other's section to share a box with. Each mod now
+  draws its section alone, and the box goes around them where Claude Code stacks
+  the rows. It takes `agents-panel` 0.4.1; an earlier one keeps its own box, above
+  baton's. Another mod's card (`clear-questions`) goes above the shared box.
+- **A session could be told it had just been compacted when another one was.** The
+  request to write the handoff after a compaction now goes only to the session that
+  compacted, the one with the summary in its context, and each one is asked when
+  two of them did. A session that has written its handoff since is not asked.
+- **The third attempt at a handoff that does not fit almost never came.** The
+  counter started over with every rewritten draft, so the trimmed handoff baton
+  promises on the third failure was out of reach. It now counts the failures in a
+  row, whatever the draft says, until a handoff is written or a new one begins.
+- **The 60% notice held back what the user asked for.** It told the model not to
+  start any new task, and announced an offer that never comes when the mod draws.
+  It now says to finish the task in progress, start no other on its own, and do
+  what the user asks.
+- **Resuming a conversation repeated the handoff it already held**, with the
+  instruction to greet and wait. baton now remembers which sessions received the
+  current handoff, or wrote it, and does not send it to them again unless they
+  compacted since.
+  A project with others inside still gets it with the index.
+- **A damaged count in `deliveries.json` kept every session without its handoff.**
+  It now starts over.
+- **A subagent's compaction is no longer taken for the session's.** Its summary
+  could have replaced the project's handoff.
+
 ## 0.6.3 — 2026-12-21
 
 ### Fixed

@@ -19,7 +19,7 @@ ODD_SUBDIR = "Agentes IA/próyecto de prueba"
 
 #: What a Claude Code session puts in the environment that changes what baton
 #: reads: a test run from inside one must not inherit it.
-SESSION_VARS = ("CLAUDE_PROJECT_DIR", "BATON_PROJECT_DIR", "CLAUDE_ENV_FILE",
+SESSION_VARS = ("CLAUDE_PROJECT_DIR", "BATON_PROJECT_DIR", "BATON_SESSION_ID", "CLAUDE_ENV_FILE",
                 "BATON_MOD", "CLAUDE_CODE_ENTRYPOINT")
 
 

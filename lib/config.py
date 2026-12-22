@@ -45,7 +45,7 @@ DEFAULTS = {
     # compacts and decides for you what survives. Percentages of the window.
     "context_window": {
         "enabled": True,
-        # From here the model is told, once, not to start a new task. 0 = off.
+        # From here the model is told, once, to start no other task on its own. 0 = off.
         "watch_at": 60,
         # At each of these, when the turn ends, baton asks for the handoff.
         "thresholds": [65, 85],

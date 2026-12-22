@@ -1,5 +1,6 @@
 """PostCompact captures, Stop asks. The automation covering what you don't control."""
 import json
+import subprocess
 import sys
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -18,9 +19,9 @@ class Base(BaseCase):
         p.document.write_text(content, encoding="utf-8")
         return p
 
-    def compact(self, summary="Conversation summary: Stripe was migrated.", trigger="auto"):
+    def compact(self, summary="Conversation summary: Stripe was migrated.", trigger="auto", **extra):
         return self.run_hook("post-compact", self.payload(
-            "PostCompact", trigger=trigger, compact_summary=summary))
+            "PostCompact", trigger=trigger, compact_summary=summary, **extra))
 
     def stop(self, active=False, **extra):
         return self.run_hook("stop", self.payload("Stop", stop_hook_active=active, **extra))
@@ -98,6 +99,79 @@ class TestStop(Base):
         self.compact()
         self.assertEqual(self.stop()[1].get("decision"), "block")
         self.assertIsNone(self.stop()[1], "it cannot ask twice for one compaction")
+
+    def test_another_session_is_not_told_it_was_compacted(self):
+        # The summary is in the compacted session's context and in no other: a
+        # new session would write a handoff out of nothing, over a good one.
+        self.enable()
+        self.compact()
+        self.assertIsNone(self.stop(session_id="another")[1])
+        self.assertEqual(self.stop()[1].get("decision"), "block", "its own still asks")
+
+    def test_two_sessions_that_compacted_are_both_asked(self):
+        # One flag for all would be the last one's, and the first would lose the
+        # request for the summary only it holds.
+        self.enable()
+        claude = self.project / ".claude"
+        claude.mkdir(exist_ok=True)
+        (claude / "baton.json").write_text(json.dumps({"cooldown_minutes": 0}), encoding="utf-8")
+        self.compact(session_id="first")
+        self.compact(session_id="second")
+        for session in ("first", "second"):
+            self.assertEqual((self.stop(session_id=session)[1] or {}).get("decision"), "block", session)
+            self.assertIsNone(self.stop(session_id=session)[1], "once each")
+
+    def write_as(self, session, *args):
+        where = self.project / args[-1] if args else self.project
+        draft = storage.Paths(where).draft
+        draft.parent.mkdir(parents=True, exist_ok=True)
+        draft.write_text("## State\nwritten by hand\n", encoding="utf-8")
+        from tests.helpers import clean_env
+        p = subprocess.run([sys.executable, str(REPO_ROOT / "scripts" / "baton.py"),
+                            "write", "--mode", "memory", *args],
+                           capture_output=True, text=True, cwd=str(self.project), timeout=60,
+                           env=dict(clean_env(), BATON_SESSION_ID=session))
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_a_session_that_wrote_its_handoff_is_not_asked_for_it(self):
+        self.enable()
+        self.compact(session_id="first")
+        self.compact(session_id="second")
+        self.write_as("first")
+        self.assertIsNone(self.stop(session_id="first")[1])
+        self.assertEqual(self.stop(session_id="second")[1].get("decision"), "block",
+                         "the other one's work is in no handoff")
+
+    def test_writing_a_project_s_handoff_answers_the_request_left_at_the_root(self):
+        # With no project loaded the compaction leaves it at the root, where the
+        # Stop looks, and the user may say the work was one of the projects'.
+        self.enable()
+        inner = storage.Paths(self.project / "a")
+        (inner.root / ".git").mkdir(parents=True)
+        inner.document.parent.mkdir(parents=True)
+        inner.document.write_text("---\nbaton: 1\nmode: memory\n---\n## State\nx\n", encoding="utf-8")
+        self.compact()
+        self.assertTrue(self.pending()["armed"])
+        self.write_as("test-session", "--project", "a")
+        self.assertIsNone(self.stop()[1])
+
+    def test_a_later_compaction_that_writes_withdraws_the_request(self):
+        self.enable()
+        self.compact()
+        self.run_hook_text("pre-compact", self.payload("PreCompact", trigger="auto"))
+        self.compact(BlockCase.summary("## State\nfrom the block\n"))
+        self.assertIn("from the block", storage.Paths(self.project).document.read_text(encoding="utf-8"))
+        self.assertIsNone(self.stop()[1])
+
+    def test_a_subagent_s_compaction_is_its_own(self):
+        p = self.enable()
+        before = p.document.read_bytes()
+        out = self.run_hook_text("pre-compact", self.payload("PreCompact", trigger="auto", agent_id="agent-1"))[1]
+        self.assertEqual(out, "")
+        self.compact(BlockCase.summary("## State\nthe subagent's\n"), agent_id="agent-1")
+        self.assertEqual(p.document.read_bytes(), before)
+        self.assertIsNone(self.pending())
+        self.assertIsNone(self.stop()[1])
 
     def test_consumes_the_flag_even_if_the_model_never_writes(self):
         self.enable()

@@ -355,7 +355,36 @@ def write_document(paths: Paths, content: str, history_max: int = 10) -> Path:
 
 # --- delivery register ----------------------------------------------------
 
-def record_delivery(paths: Paths, fingerprint: str, count: bool = True):
+#: Session ids kept in a list on disk: those holding the current handoff, and
+#: those whose compaction still waits to be asked about.
+SESSIONS_MAX = 20
+
+
+def _ids(value) -> list:
+    """The session ids in `value`, a list read from disk; none when it is not one."""
+    return [s for s in value if isinstance(s, str) and s] if isinstance(value, list) else []
+
+
+def delivered_in(paths: Paths, fingerprint: str, session_id: str, mode: str) -> bool:
+    """True when `session_id` already holds THIS handoff, in this mode: the
+    fingerprint covers the words, and the mode is what to do with them."""
+    data = read_json(paths.deliveries)
+    return (data.get("fingerprint") == fingerprint and data.get("mode") == mode
+            and session_id in _ids(data.get("sessions")))
+
+
+def forget_delivery(paths: Paths, session_id: str) -> None:
+    """`session_id` is about to compact: the handoff it received goes with the
+    rest of its context, and resuming it later has to deliver it again."""
+    data = read_json(paths.deliveries)
+    sessions = _ids(data.get("sessions"))
+    if session_id in sessions:
+        data["sessions"] = [s for s in sessions if s != session_id]
+        write_json(paths.deliveries, data)
+
+
+def record_delivery(paths: Paths, fingerprint: str, count: bool = True,
+                    session_id: str = "", mode: str = ""):
     """Track how many times THIS handoff has been delivered.
 
     It exists so the model can be told "I already gave you this three times":
@@ -372,12 +401,19 @@ def record_delivery(paths: Paths, fingerprint: str, count: bool = True):
     if data.get("fingerprint") != fingerprint:
         data = {"fingerprint": fingerprint, "times": 0, "first": now_utc(), "last": ""}
 
-    previous = int(data.get("times") or 0)
+    times = data.get("times")
+    previous = times if isinstance(times, int) else 0
     before = data.get("last") or data.get("first") or ""
 
     if count:
         data["times"] = previous + 1
         data["last"] = now_utc()
+    if session_id:
+        others = [s for s in _ids(data.get("sessions"))
+                  if s != session_id and data.get("mode") == mode]
+        data["mode"] = mode
+        data["sessions"] = (others + [session_id])[-SESSIONS_MAX:]
+    if count or session_id:
         write_json(paths.deliveries, data)
 
     if previous <= 0:
@@ -408,9 +444,16 @@ def arm_pending(paths: Paths, session_id: str = "") -> None:
     `last_request` is preserved on purpose: the cooldown measures from the last
     time the user was interrupted, and clearing it here would let every new
     compaction reset it, so the cooldown would hold nothing back.
+
+    The flag is one session's. Another one's that was never asked about moves to
+    `waiting`: only that session holds the summary of its compaction.
     """
     data = read_json(paths.pending)
-    data.update({"armed": now_utc(), "session": session_id, "requested": False})
+    waiting = _ids(data.get("waiting"))
+    if data.get("armed") and not data.get("requested"):
+        waiting += _ids([data.get("session")])
+    data.update({"armed": now_utc(), "session": session_id, "requested": False,
+                 "waiting": [s for s in waiting if s != session_id][-SESSIONS_MAX:]})
     write_json(paths.pending, data)
 
 
@@ -428,26 +471,62 @@ def cooldown_clear(paths: Paths, cooldown_minutes: int = 30) -> bool:
     return (datetime.now(timezone.utc) - last).total_seconds() >= cooldown_minutes * 60
 
 
-def has_pending(paths: Paths, cooldown_minutes: int = 30) -> bool:
+def has_pending(paths: Paths, cooldown_minutes: int = 30, session_id: str = "") -> bool:
     """True when the handoff should be requested.
+
+    Only from the session that compacted: the request says the summary is in the
+    context, and in any other session it is not. Without an id on either side,
+    nobody can tell, and the flag counts.
 
     The cooldown measures from the LAST request, not from the compaction: what
     must be avoided is interrupting the user twice in a row, not missing a
     compaction.
     """
     data = read_json(paths.pending)
-    # `armed`, not merely a file: a request for a full window leaves this file
-    # holding only the cooldown stamp, and that is no compaction.
-    if not data.get("armed") or data.get("requested"):
-        return False
+    if session_id not in _ids(data.get("waiting")):
+        # `armed`, not merely a file: a request for a full window leaves this file
+        # holding only the cooldown stamp, and that is no compaction.
+        if not data.get("armed") or data.get("requested"):
+            return False
+        armed_by = data.get("session")
+        if armed_by and session_id and armed_by != session_id:
+            return False
     return cooldown_clear(paths, cooldown_minutes)
 
 
-def consume_pending(paths: Paths) -> None:
-    """Mark the flag as used. At most one request per compaction."""
+def consume_pending(paths: Paths, session_id: str = "") -> None:
+    """Mark `session_id`'s flag as used. At most one request per compaction."""
     data = read_json(paths.pending)
-    data["requested"] = True
+    waiting = _ids(data.get("waiting"))
+    if session_id in waiting:
+        data["waiting"] = [s for s in waiting if s != session_id]
+    else:
+        data["requested"] = True
     data["last_request"] = now_utc()
+    write_json(paths.pending, data)
+
+
+def note_author(paths: Paths, session_id: str, fingerprint: str, mode: str) -> None:
+    """`session_id` just wrote this handoff: it holds it, and has nothing left to
+    be asked for. Without an id there is nobody to note."""
+    if session_id:
+        record_delivery(paths, fingerprint, count=False, session_id=session_id, mode=mode)
+        withdraw_request(paths, session_id)
+
+
+def withdraw_request(paths: Paths, session_id: str) -> None:
+    """Drop the request a compaction of `session_id` left here. Another session's
+    stands: its work is in no handoff."""
+    if not session_id:
+        return
+    data = read_json(paths.pending)
+    waiting = _ids(data.get("waiting"))
+    if session_id in waiting:
+        data["waiting"] = [s for s in waiting if s != session_id]
+    elif data.get("session") == session_id and not data.get("requested"):
+        data["requested"] = True
+    else:
+        return
     write_json(paths.pending, data)
 
 

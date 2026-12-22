@@ -1,5 +1,6 @@
 """SessionStart: from the file to the model's context."""
 import json
+import subprocess
 import sys
 import unittest
 
@@ -140,6 +141,68 @@ class TestDeliveryRegister(Base):
         for _ in range(3):
             self.start(source="compact")
         self.assertNotIn("already been delivered", self.context(self.start(source="compact")[1]))
+
+    def test_a_resume_does_not_repeat_what_the_conversation_holds(self):
+        self.write_handoff()
+        self.start()
+        _, out, _ = self.start(source="resume")
+        self.assertNotIn("hookSpecificOutput", out)
+        # The receipt is there to catch silent failures: it cannot claim one.
+        self.assertIn("already in this conversation", out["systemMessage"])
+        self.assertNotIn("injected", out["systemMessage"])
+
+    def test_a_resume_after_a_compaction_gets_it_again(self):
+        # The compaction took it out of the conversation, and its SessionStart
+        # said nothing, trusting a block that may not have come out.
+        self.write_handoff()
+        self.start()
+        self.run_hook("pre-compact", self.payload("PreCompact", trigger="manual"))
+        self.start(source="compact")
+        self.assertIn("MODE", self.context(self.start(source="resume")[1]))
+
+    def test_a_resume_after_compacting_elsewhere_gets_it_again(self):
+        # The shell stood in another repo, or the branch had no handoff then:
+        # the conversation lost it all the same.
+        other = self.project.parent / "other repo"
+        (other / ".git").mkdir(parents=True)
+        document = storage.Paths(self.project).document
+        for where, hidden in ((other, False), (self.project, True)):
+            with self.subTest(where=where.name):
+                self.write_handoff()
+                self.start()
+                text = document.read_text(encoding="utf-8")
+                if hidden:
+                    document.unlink()
+                self.run_hook("pre-compact", self.payload("PreCompact", trigger="auto", cwd=str(where)),
+                              env={"CLAUDE_PROJECT_DIR": str(self.project)})
+                document.write_text(text, encoding="utf-8")
+                self.assertIn("MODE", self.context(self.start(source="resume")[1]))
+
+    def test_a_resume_gets_the_same_handoff_in_another_mode(self):
+        # The mode is the instruction: the words alone are not what it holds.
+        self.write_handoff(mode="memory")
+        self.start()
+        self.write_handoff(mode="continue")
+        self.assertIn("CONTINUE MODE", self.context(self.start(source="resume")[1]))
+
+    def test_a_resume_does_not_repeat_what_the_session_wrote(self):
+        paths = storage.Paths(self.project)
+        paths.draft.parent.mkdir(parents=True, exist_ok=True)
+        paths.draft.write_text("## State\nmine\n", encoding="utf-8")
+        from tests.helpers import clean_env
+        p = subprocess.run([sys.executable, str(REPO_ROOT / "scripts" / "baton.py"), "write", "--mode", "memory"],
+                           capture_output=True, text=True, cwd=str(self.project), timeout=60,
+                           env=dict(clean_env(), BATON_SESSION_ID="test-session"))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertNotIn("hookSpecificOutput", self.start(source="resume")[1])
+        self.assertNotIn("already been delivered", self.context(self.start(session_id="next")[1]))
+
+    def test_a_resume_gets_a_handoff_it_never_received(self):
+        self.write_handoff(body="## State\none\n")
+        self.start()
+        self.assertIn("one", self.context(self.start(source="resume", session_id="older")[1]))
+        self.write_handoff(body="## State\ntwo\n")
+        self.assertIn("two", self.context(self.start(source="resume")[1]))
 
     def test_a_new_handoff_resets_the_count(self):
         self.write_handoff(body="## State\none\n")
@@ -317,7 +380,7 @@ class TestWithTheModSkipped(Base):
         self.start_env(self.CLI, baton_mod=True)
         _, out, _ = self.start_env(self.CLI, source="clear")
         self.assertIn("systemMessage", out)
-        _, out, _ = self.start_env(self.CLI, source="resume")
+        _, out, _ = self.start_env(self.CLI, source="resume", session_id="another")
         self.assertNotIn("systemMessage", out)
 
     def test_the_trace_counts_in_the_terminal_alone(self):

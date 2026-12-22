@@ -86,6 +86,7 @@
   },
   "receipt": {
     "handoff": "baton: handoff injected -- {mode} mode, {lines} lines, written {age}{extra}",
+    "held": "baton: handoff already in this conversation -- {mode} mode, written {age}{extra}",
     "stale": ", and the code moved since",
     "section_label": "  {label}",
     "tail": "  ({parts})",
@@ -114,7 +115,7 @@
     "again": "If a handoff was already written earlier in this session, rewrite it WHOLE: it has aged, and what it says about the state of the work is probably no longer true.\n\n",
     "ask": "Do NOT write anything yet. Ask the user in ONE line whether to pause here and write the handoff, so the work can carry on in a new session -- for example: \"We are at {percent}% of the context{limit}: shall I write the handoff now so you can continue in a new session?\". If they say yes, write it following the `baton` skill. If they say no, carry on with what you were doing: baton will not ask again at this threshold.",
     "write": "Write the handoff now following the `baton` skill: ask for the context with `baton.py context`, draft ONLY the body into the draft file, and write it with `baton.py write --mode <memory|continue>`. Then tell the user in one line that the handoff is written and that this is a good moment to continue in a new session.",
-    "watch": "baton: this session has used about {percent}% of its context window{limit}. Do not start a new task from here: finish the one in progress. baton will soon offer to write the handoff so the work can continue in a new session.",
+    "watch": "baton: this session has used about {percent}% of its context window{limit}. Finish the task in progress and do not start another one on your own; if the user asks for something new, do it. baton takes care of proposing the handoff: there is nothing for you to do about it now.",
     "notice_ask": "baton: context at {percent}%{limit} -- Claude will ask whether to write the handoff.",
     "notice_write": "baton: context at {percent}%{limit} -- Claude is writing the handoff.",
     "limit": "; Claude Code compacts at about {compact_at}",

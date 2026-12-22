@@ -350,7 +350,7 @@ def _body(items, label, others, max_lines, r) -> list:
 
 
 def receipt(document_text="", mode="", strings=None, cards=(), stale=False,
-            max_lines=DEFAULT_RECEIPT_LINES, lines=0) -> str:
+            max_lines=DEFAULT_RECEIPT_LINES, lines=0, held=False) -> str:
     """What baton puts in front of the HUMAN when a session starts.
 
     The handoff goes to the model's context and never to the screen, so whoever
@@ -360,6 +360,7 @@ def receipt(document_text="", mode="", strings=None, cards=(), stale=False,
     that reaches the person without a model turn.
 
     It EXTRACTS, it does not summarise: baton never writes prose about the work.
+    `held`: nothing was injected, because the conversation already had it.
     """
     s = strings or load_strings()
     r = s["receipt"]
@@ -368,7 +369,7 @@ def receipt(document_text="", mode="", strings=None, cards=(), stale=False,
 
     if document_text:
         fields = document.read_fields(document_text)
-        out.append(r["handoff"].format(
+        out.append(r["held" if held else "handoff"].format(
             mode=mode, lines=lines or len(document_text.splitlines()),
             age=age(fields.get("date", ""), s),
             extra=r["stale"] if stale else ""))

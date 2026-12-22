@@ -1,6 +1,6 @@
 import type { EngineInterface, Register } from 'claude-code'
 import type { PanelStrings } from '../../types'
-import { bandLine, compose, innerWidth, pending, section, type BandActions } from './band'
+import { arrange, bandLine, innerWidth, pending, section, stacked, type BandActions } from './band'
 import { current, currentView, currentViewed, openMore, refresh, showOwn, showProject, STARTUP_WAIT_MS } from './data'
 import { pane, type PaneActions } from './pane'
 
@@ -224,12 +224,11 @@ async function openOnItsOwn($: EngineInterface, source: string): Promise<void> {
 }
 
 export const register: Register = on => {
-  // The band, on the terminal alone. What was drawn beneath comes first: a
-  // survey keeps the band to itself; otherwise baton's section goes in the
-  // shared frame, alone, merged into the frame beneath, or in its own frame
-  // under another tree (`compose`). It fits the frame's inner width. A band
-  // that cannot draw leaves what is beneath (`next` already ran and is never
-  // called again).
+  // baton's row of the band, on the terminal alone: its section, fitted to the
+  // shared frame's inner width, which the hook after this one draws around it.
+  // A survey keeps the band to itself. A band that cannot draw leaves what is
+  // beneath (`next` already ran and is never called again). An `e` with no
+  // `plugin` is an older Claude Code's, where this answer is the whole band.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.surface !== 'terminal') return next(e)
     void tell($)
@@ -240,7 +239,22 @@ export const register: Register = on => {
       const inner = innerWidth(e.props.bodyColumns)
       if (data === null || !(e.props.maxRows >= 1) || !(inner >= 1)) return below
       const t = $.ui.resolve(e)
-      return compose(t, below, section(t, bandLine(data, inner), bandActions($, data.strings)), inner)
+      const mine = section(t, bandLine(data, inner), bandActions($, data.strings))
+      return e.plugin === undefined ? stacked(t, below, mine) : mine
+    } catch {
+      return below
+    }
+  })
+
+  // The whole band, once every mod's row is settled: the sections go in the one
+  // frame, whoever drew them. A band that cannot be framed stays as it was stacked.
+  on('ui.render', { component: 'AbovePromptList' }, async ($, e, next) => {
+    const below = await next(e)
+    if (e.surface !== 'terminal' || e.props.hasSurvey) return below
+    try {
+      const inner = innerWidth(e.props.bodyColumns)
+      if (!(inner >= 1)) return below
+      return await arrange($.ui.resolve(e), e.props.rows, below, rows => next({ ...e, props: { ...e.props, rows } }), inner)
     } catch {
       return below
     }

@@ -283,6 +283,26 @@ compartidos, así que baton y `agents-panel` cooperan con este contrato, idénti
 - **Sin el otro mod:** cada uno dibuja su recuadro con su sección sola; se ve igual que hoy el de
   agentes. `agents-panel` < 0.3.0 no conoce el contrato y cede ante el recuadro de baton.
 
+### Adenda (2026-12-21): la franja tiene una fila por mod
+
+Claude Code cambió cómo compone la franja (visto en la 2.1.354): pregunta `AbovePrompt` a cada mod
+por separado y ningún mod ve lo que dibujó otro. «Componer» de la adenda anterior dejó de
+funcionar: cada mod encontraba la franja vacía y salían dos recuadros, baton primero. La parte de
+«Componer» se sustituye por esta; la sección, el orden, las divisorias y el ancho no cambian.
+
+- **`AbovePrompt`:** cada mod devuelve su sección sola, sin recuadro.
+- **`AbovePromptList`** (las filas de todos, ya resueltas): el hook llama primero a `next(e)`. Si el
+  resultado ya trae el recuadro compartido, lo devuelve tal cual. Si no, pide al motor cada sección
+  con `next` y su fila (los árboles de `e.props.rows` son copias que no se pueden devolver) y las
+  mete en un solo recuadro. Las filas que no son secciones, como una tarjeta de `clear-questions`,
+  van encima.
+- **Clave del recuadro:** `band:shared`, en vez de `band:frame`. Es lo único que dice que otro mod ya
+  enmarcó, porque el contenido puede llegar como un nodo opaco del motor; `band:frame` es el recuadro
+  que agents-panel 0.4.0 y baton 0.6.3 dibujan en su propia fila.
+- **Con un Claude Code anterior** (`e.plugin` ausente en `AbovePrompt`), cada mod dibuja su propio
+  recuadro debajo de lo que haya, con la clave `band:frame`: agents-panel 0.4.0 la reconoce y se une,
+  y ante cualquier otra cedería entero. Dos versiones nuevas no se unen, pero ninguna tapa a la otra.
+
 ## Lo que no cambia
 
 - Sin el mod (Claude Code sin mods u otra superficie): recibo, `Stop` por umbral y comando, como hoy;

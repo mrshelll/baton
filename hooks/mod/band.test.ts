@@ -2,7 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { On, RenderSurface } from 'claude-code'
 import type { PanelData } from '../../types'
-import { bandLine, innerWidth, isEmptyBand, sectionsOf } from './band'
+import { arrange, bandLine, innerWidth, isEmptyBand, isFramed, isSection, stacked } from './band'
 import { FALLBACK_STRINGS } from './data'
 import { SAMPLE, SAMPLE_ES } from './testdata'
 
@@ -205,17 +205,23 @@ test('innerWidth: the frame takes 4 cells (a border and a space a side), never b
   expect(innerWidth(Number.NaN)).toBe(0)
 })
 
-test('sectionsOf: a band:frame gives its *:section children, dividers and the rest dropped; anything else is no frame', () => {
-  const agents = { type: 'Box' as const, props: { key: 'agents-panel:section' }, children: [] }
-  const rule = { type: 'Text' as const, props: { dimColor: true }, children: ['──'] }
-  const loose = { type: 'Box' as const, props: { key: 'loose' }, children: [] }
-  const named = { type: 'Text' as const, props: { key: 'x:section' }, children: [] }
-  expect(sectionsOf({ type: 'Box', props: { key: 'band:frame' }, children: [agents, rule, loose, named] })).toEqual([agents])
-  expect(sectionsOf({ type: 'Box', props: { key: 'band:frame' }, children: [] })).toEqual([])
-  expect(sectionsOf({ type: 'Box', props: { key: 'other' }, children: [agents] })).toBeNull()
-  expect(sectionsOf({ type: 'Box', props: { flexDirection: 'column' }, children: [agents] })).toBeNull()
-  expect(sectionsOf({ type: 'engine', ref: 1 })).toBeNull()
-  expect(sectionsOf(null)).toBeNull()
+test('isSection: a Box keyed <name>:section, and nothing else', () => {
+  expect(isSection({ type: 'Box', props: { key: 'agents-panel:section' }, children: [] })).toBe(true)
+  expect(isSection({ type: 'Box', props: { key: ':section' }, children: [] })).toBe(false)
+  expect(isSection({ type: 'Box', props: { key: 'loose' }, children: [] })).toBe(false)
+  expect(isSection({ type: 'Text', props: { key: 'x:section' }, children: [] })).toBe(false)
+  expect(isSection({ type: 'Box', props: { flexDirection: 'column' }, children: [] })).toBe(false)
+  expect(isSection({ type: 'engine', ref: 1 })).toBe(false)
+  expect(isSection(null)).toBe(false)
+})
+
+test('isFramed: a Box keyed band:shared, however deep; the frame a mod draws in its own row is not it', () => {
+  const box = (key: string | undefined, children: unknown[]) => ({ type: 'Box', props: { key }, children })
+  expect(isFramed(box('band:shared', [{ type: 'engine', ref: 1 }]))).toBe(true)
+  expect(isFramed(box(undefined, ['text', box('band:shared', [])]))).toBe(true)
+  expect(isFramed(box(undefined, [box('baton:section', []), box('band:frame', [])]))).toBe(false)
+  expect(isFramed({ type: 'engine', ref: 1 })).toBe(false)
+  expect(isFramed(null)).toBe(false)
 })
 
 // -- the band, drawn through the engine --------------------------------------
@@ -236,35 +242,28 @@ function deferred<T>() {
  * are recorded, refused when asked; toasts are kept. `loads(n)` settles once
  * the mod has loaded `n` times.
  */
-/** What another mod drew beneath baton, in the shared frame's contract or not. */
-type Below = 'card' | 'agents' | 'agents+stale' | 'baton-first' | 'agents+other' | 'agents+junk'
+/**
+ * The band's row of another mod: a card, agents-panel's section, a section
+ * nobody ranks, or agents-panel 0.4.0's, which still draws the frame itself.
+ */
+type Below = 'card' | 'agents' | 'other' | 'agents-framed'
 
 /** A tree's node, as `ui.drawn()` gives it. */
 type Node = { type?: string; props?: Record<string, unknown>; children?: unknown[] }
 
 const AGENTS_ROW = 'AGENTS ROW'
 
-/**
- * The frame another mod following the contract draws (agents-panel 0.3.0 shape): a
- * `band:frame` holding `agents-panel:section`, here with whatever else `kind` adds.
- */
-function contractFrame($: { ui: { resolve: (e: { surface: 'terminal'; component: 'AbovePrompt' }) => unknown } }, kind: Exclude<Below, 'card'>) {
+/** The other mod's row as `kind` has it, drawn the way the contract says. */
+function otherRow($: { ui: { resolve: (e: { surface: 'terminal'; component: 'AbovePrompt' }) => unknown } }, kind: Exclude<Below, 'card'>) {
   const { Box, Text } = $.ui.resolve({ surface: 'terminal', component: 'AbovePrompt' }) as {
     Box: (p: object) => unknown
     Text: (p: object) => unknown
   }
   const section = (key: string, title: string, row: string) =>
     Box({ key, flexDirection: 'column', children: [Text({ bold: true, color: 'claude', children: title }), Text({ children: row })] })
+  if (kind === 'other') return section('other:section', 'otro', 'OTHER ROW')
   const agents = section('agents-panel:section', 'agentes', AGENTS_ROW)
-  const rule = Text({ wrap: 'truncate-end', dimColor: true, children: '─'.repeat(10) })
-  const children = {
-    agents: [agents],
-    'agents+stale': [agents, rule, section('baton:section', 'baton', 'STALE BATON')],
-    'baton-first': [section('baton:section', 'baton', 'STALE BATON'), rule, agents],
-    'agents+other': [section('other:section', 'otro', 'OTHER ROW'), rule, agents],
-    'agents+junk': [Text({ children: 'JUNK' }), agents, rule, rule],
-  }[kind]
-  return Box({ key: 'band:frame', borderStyle: 'round', borderColor: 'claude', borderDimColor: true, flexDirection: 'column', paddingX: 1, children })
+  return kind === 'agents' ? agents : Box({ key: 'band:frame', ...FRAME_PROPS, children: [agents] })
 }
 
 /** The frame's children by key, dividers as `rule:<cells>`. */
@@ -283,7 +282,7 @@ function texts(tree: unknown): string[] {
   return (n.children ?? []).flatMap(texts)
 }
 
-function world(on: On, data: PanelData, opts: { other?: true; below?: Exclude<Below, 'card'>; runFails?: true; openDenied?: true; unplaced?: true } = {}) {
+function world(on: On, data: PanelData, opts: { other?: true; below?: Exclude<Below, 'card'>; framer?: true; runFails?: true; openDenied?: true; unplaced?: true } = {}) {
   const runs: { command: string; args: string }[] = []
   const opens: object[] = []
   const toasts: string[] = []
@@ -317,11 +316,19 @@ function world(on: On, data: PanelData, opts: { other?: true; below?: Exclude<Be
   })
   on('ui.toast', (_$, e) => { toasts.push(e.text); return { value: undefined } })
   on('ui.render', { component: 'AbovePrompt' }, $ => {
-    if (opts.below) return contractFrame($, opts.below) as never
+    if (opts.below) return otherRow($, opts.below) as never
     if (!opts.other) return { type: 'engine', ref: 1 } as never
     const { Text } = $.ui.resolve({ surface: 'terminal' as const, component: 'AbovePrompt' as const })
     return Text({ children: 'OTHER CARD' }) as never
   })
+  // Another mod of the contract beneath baton in the chain: it frames the whole band
+  // first. What the engine stacks reaches it as the engine's own node.
+  if (opts.framer) {
+    on('ui.render', { component: 'AbovePromptList' }, async ($, e, next) => {
+      const { Box } = $.ui.resolve({ surface: 'terminal' as const, component: 'AbovePromptList' as const })
+      return Box({ key: 'band:shared', ...FRAME_PROPS, children: [await next(e)] } as never) as never
+    })
+  }
   const loads = (n: number) => {
     const d = deferred<void>()
     if (done >= n) d.settle()
@@ -343,12 +350,12 @@ async function mount($: Engine, props: object = {}, surface: RenderSurface = 'te
 
 const FRAME_PROPS = { borderStyle: 'round', borderColor: 'claude', borderDimColor: true, flexDirection: 'column', paddingX: 1 }
 
-test('over an empty band: the shared frame, keyed band:frame, with baton\'s section alone', async ($, on) => {
+test('over an empty band: the shared frame, keyed band:shared, with baton\'s section alone', async ($, on) => {
   const w = world(on, faces.ready(ES))
   await load($, w)
   const ui = await mount($)
   const drawn = await ui.drawn() as Node
-  expect(drawn).toMatchObject({ type: 'Box', props: { key: 'band:frame', ...FRAME_PROPS } })
+  expect(drawn).toMatchObject({ type: 'Box', props: { key: 'band:shared', ...FRAME_PROPS } })
   expect(layout(drawn)).toEqual(['baton:section'])
   // The section: a column with no border, its title first, then the status row.
   const section = drawn.children?.[0] as Node
@@ -365,7 +372,7 @@ test('over an empty band: the shared frame, keyed band:frame, with baton\'s sect
   expect(await ui.find({ key: 'baton:band' })).toBeUndefined()
 })
 
-test('under a card that is no frame (clear-questions): a column, the card above and baton\'s frame below', async ($, on) => {
+test('with another mod\'s card (clear-questions): a column, the card above and baton\'s frame below', async ($, on) => {
   const w = world(on, faces.threshold(ES), { other: true })
   await load($, w)
   const ui = await mount($)
@@ -375,17 +382,17 @@ test('under a card that is no frame (clear-questions): a column, the card above 
   expect(drawn.props?.key).toBeUndefined()
   expect(drawn.children).toHaveLength(2)
   expect(drawn.children?.[0]).toMatchObject({ type: 'Text', children: ['OTHER CARD'] })
-  expect(drawn.children?.[1]).toMatchObject({ type: 'Box', props: { key: 'band:frame', ...FRAME_PROPS } })
+  expect(drawn.children?.[1]).toMatchObject({ type: 'Box', props: { key: 'band:shared', ...FRAME_PROPS } })
   expect(layout(drawn.children?.[1])).toEqual(['baton:section'])
   expect(await ui.find({ key: 'baton:write' })).toMatchObject({ props: { label: 'Escribir traspaso' } })
 })
 
-test('over agents-panel\'s frame: one frame, agents first, a dim divider of the inner width, baton second', async ($, on) => {
+test('with agents-panel\'s section: one frame, agents first, a dim divider of the inner width, baton second', async ($, on) => {
   const w = world(on, faces.ready(ES), { below: 'agents' })
   await load($, w)
   const ui = await mount($)
   const drawn = await ui.drawn() as Node
-  expect(drawn).toMatchObject({ type: 'Box', props: { key: 'band:frame', ...FRAME_PROPS } })
+  expect(drawn).toMatchObject({ type: 'Box', props: { key: 'band:shared', ...FRAME_PROPS } })
   expect(layout(drawn)).toEqual(['agents-panel:section', `rule:${WIDE - 4}`, 'baton:section'])
   // The divider as agents-panel draws it: no key, dim, one row.
   expect(drawn.children?.[1]).toMatchObject({ type: 'Text', props: { wrap: 'truncate-end', dimColor: true }, children: ['─'.repeat(WIDE - 4)] })
@@ -395,71 +402,75 @@ test('over agents-panel\'s frame: one frame, agents first, a dim divider of the 
   expect(await ui.find({ key: 'baton:new-session' })).toBeDefined()
 })
 
-test('a frame that already holds a baton section: it is replaced, never doubled', async ($, on) => {
-  const w = world(on, faces.ready(ES), { below: 'agents+stale' })
+test('a section nobody ranks goes after baton\'s', async ($, on) => {
+  const w = world(on, faces.ready(ES), { below: 'other' })
+  await load($, w)
+  expect(layout(await (await mount($)).drawn())).toEqual(['baton:section', `rule:${WIDE - 4}`, 'other:section'])
+})
+
+test('agents-panel 0.4.0, which frames its own row: its frame above, baton\'s below, neither inside the other', async ($, on) => {
+  const w = world(on, faces.ready(ES), { below: 'agents-framed' })
+  await load($, w)
+  const drawn = await (await mount($)).drawn() as Node
+  expect(drawn.children?.map(layout)).toEqual([['agents-panel:section'], ['baton:section']])
+})
+
+test('a mod beneath that already framed the band: its frame stands, with no second one around it', async ($, on) => {
+  const w = world(on, faces.ready(ES), { framer: true })
   await load($, w)
   const drawn = await (await mount($)).drawn()
-  expect(layout(drawn)).toEqual(['agents-panel:section', `rule:${WIDE - 4}`, 'baton:section'])
-  expect(texts(drawn)).not.toContain('STALE BATON')
+  expect(drawn).toMatchObject({ props: { key: 'band:shared' }, part: { plugin: 'test' } })
+  expect(isFramed((drawn as Node).children?.[0])).toBe(false)
 })
 
-test('the order is fixed whatever order the frame came in: agents first, baton second', async ($, on) => {
-  const w = world(on, faces.ready(ES), { below: 'baton-first' })
-  await load($, w)
-  expect(layout(await (await mount($)).drawn())).toEqual(['agents-panel:section', `rule:${WIDE - 4}`, 'baton:section'])
+test('a mod beneath that frames each row but failed on the whole band: the band as it came, no frame within a frame', async ($, on) => {
+  let t = undefined as never
+  on('ui.render', { component: 'AbovePrompt' }, ($, e, next) => { t = $.ui.resolve(e) as never; return next(e) })
+  await mount($)
+  const tree = { type: 'Box' as const, props: { key: 'baton:section' }, children: [] }
+  const below = { type: 'Box' as const, props: {}, children: [tree] }
+  const draw = async () => ({ type: 'Box' as const, props: { key: 'band:shared' }, children: [tree] })
+  expect(await arrange(t, [{ plugin: 'baton', tree }], below, draw, 116)).toBe(below)
 })
 
-test('another known section goes after agents and baton, in the order it came', async ($, on) => {
-  const w = world(on, faces.ready(ES), { below: 'agents+other' })
-  await load($, w)
-  expect(layout(await (await mount($)).drawn())).toEqual([
-    'agents-panel:section', `rule:${WIDE - 4}`, 'baton:section', `rule:${WIDE - 4}`, 'other:section',
-  ])
+test('before the first load, another mod\'s section still gets its frame', async ($, on) => {
+  world(on, faces.ready(ES), { below: 'agents' })
+  expect(await (await mount($)).drawn()).toMatchObject({ props: { key: 'band:shared', ...FRAME_PROPS } })
 })
 
-test('what is in the frame and is no section (old dividers, loose rows) is dropped; the dividers are drawn anew', async ($, on) => {
-  const w = world(on, faces.ready(ES), { below: 'agents+junk' })
-  await load($, w)
-  const drawn = await (await mount($)).drawn()
-  expect(layout(drawn)).toEqual(['agents-panel:section', `rule:${WIDE - 4}`, 'baton:section'])
-  expect(texts(drawn)).not.toContain('JUNK')
-})
-
-/**
- * agents-panel's hook as the contract has it, run ABOVE baton's: it takes baton's
- * tree from `next` and merges its own section in. Written here from the spec,
- * not from baton's code, so the two sides check each other.
- */
-function agentsAbove(below: unknown, inner: number): unknown {
-  const n = below as Node
-  if (n?.type !== 'Box' || n.props?.key !== 'band:frame') return below
-  const isSection = (c: unknown) => (c as Node)?.type === 'Box' && String((c as Node).props?.key ?? '').endsWith(':section')
-  const rank = (c: unknown) => ({ 'agents-panel:section': 0, 'baton:section': 1 } as Record<string, number>)[String((c as Node).props?.key)] ?? 2
-  const text = (props: object, children: string) => ({ type: 'Text', props, children: [children] })
-  const mine = { type: 'Box', props: { key: 'agents-panel:section', flexDirection: 'column' }, children: [text({}, 'agentes'), text({}, AGENTS_ROW)] }
-  const sections = [...(n.children ?? []).filter(isSection).filter(c => (c as Node).props?.key !== 'agents-panel:section'), mine].sort((a, b) => rank(a) - rank(b))
-  const children = sections.flatMap((s, i) => (i === 0 ? [s] : [text({ wrap: 'truncate-end', dimColor: true }, '─'.repeat(Math.max(1, inner))), s]))
-  return { type: 'Box', props: { key: 'band:frame', borderStyle: 'round', borderColor: 'claude', borderDimColor: true, flexDirection: 'column', paddingX: 1 }, children }
-}
-
-test('with agents-panel ABOVE baton the frame comes out the same: agents first, baton second', async ($, on) => {
-  const w = world(on, faces.ready(ES))
-  await load($, w)
-  const merged = agentsAbove(await (await mount($)).drawn(), WIDE - 4)
-  expect(merged).toMatchObject({ props: { key: 'band:frame', ...FRAME_PROPS } })
-  expect(layout(merged)).toEqual(['agents-panel:section', `rule:${WIDE - 4}`, 'baton:section'])
-  expect(texts(merged)).toEqual(['agentes', AGENTS_ROW, '─'.repeat(WIDE - 4), 'baton', '✓ traspaso listo · recién', 'clic → panel'])
-})
-
-test('with agents-panel BELOW baton: the same rows in the same order', async ($, on) => {
+test('the rows read in order: agents, the divider, baton', async ($, on) => {
   const w = world(on, faces.ready(ES), { below: 'agents' })
   await load($, w)
   const drawn = await (await mount($)).drawn()
   expect(texts(drawn)).toEqual(['agentes', AGENTS_ROW, '─'.repeat(WIDE - 4), 'baton', '✓ traspaso listo · recién', 'clic → panel'])
 })
 
-test('with a survey up over a frame, the band is exactly what is beneath', async ($, on) => {
+test('a button inside the shared frame still runs its command', async ($, on) => {
   const w = world(on, faces.ready(ES), { below: 'agents' })
+  await load($, w)
+  const ui = await mount($)
+  await ui.press({ key: 'baton:new-session' })
+  await w.loads(2)
+  expect(w.runs).toEqual([{ command: 'clear', args: '' }])
+})
+
+test('a Claude Code with one band for every mod: baton\'s own frame, below whatever the others drew', async ($, on) => {
+  let t = undefined as never
+  on('ui.render', { component: 'AbovePrompt' }, ($, e, next) => { t = $.ui.resolve(e) as never; return next(e) })
+  await mount($)
+  const mine = { type: 'Box' as const, props: { key: 'baton:section' }, children: [] }
+  const card = { type: 'Text' as const, children: ['OTHER CARD'] }
+  const alone = stacked(t, { type: 'engine', ref: 1 } as never, mine)
+  // The key agents-panel 0.4.0 merges into; any other tree makes it draw nothing.
+  expect(alone).toMatchObject({ props: { key: 'band:frame', ...FRAME_PROPS } })
+  expect(layout(alone)).toEqual(['baton:section'])
+  const both = stacked(t, card, mine) as Node
+  expect(both.children?.[0]).toEqual(card)
+  expect(layout(both.children?.[1])).toEqual(['baton:section'])
+})
+
+test('with a survey up over a frame, the band is exactly what is beneath', async ($, on) => {
+  const w = world(on, faces.ready(ES), { below: 'agents-framed' })
   await load($, w)
   const ui = await mount($, { hasSurvey: true })
   expect(layout(await ui.drawn())).toEqual(['agents-panel:section'])
@@ -543,7 +554,7 @@ test('a band mounted before the first load ends shows baton\'s line once the pan
   const ui = await mount($)
   expect(await ui.drawn()).toMatchObject({ type: 'engine' })
   await load($, w)
-  expect(await ui.drawn()).toMatchObject({ type: 'Box', props: { key: 'band:frame' } })
+  expect(await ui.drawn()).toMatchObject({ type: 'Box', props: { key: 'band:shared' } })
   expect(await ui.find({ key: 'baton:open' })).toMatchObject({ text: '✓ traspaso listo · recién' })
 })
 

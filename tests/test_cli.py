@@ -107,6 +107,29 @@ class TestWrite(Base):
         self.assertIn("trimmed by baton", doc)
         self.assertTrue(budget.evaluate(doc).fits, budget.measure(doc))
 
+    def test_a_rewritten_draft_is_the_next_attempt(self):
+        # What a model really does: it trims and tries again, never the same text.
+        self.init_git()
+        for n, lines in ((1, 300), (2, 250)):
+            self.draft("## State\n" + "a fairly long filler line\n" * lines)
+            self.assertIn(f"Attempt {n} of 3", self.cli("write", "--mode", "memory").stderr)
+        self.draft("## State\n" + "a fairly long filler line\n" * 200)
+        p = self.cli("write", "--mode", "memory")
+        self.assertEqual(p.returncode, OK, p.stderr)
+        self.assertIn("trimmed by baton", self.handoff())
+
+    def test_a_new_handoff_does_not_inherit_the_attempts_of_an_abandoned_one(self):
+        # `context` is how a handoff begins. Counting on from the last one would
+        # trim this draft on its first failure.
+        self.init_git()
+        fat = "## State\n" + "a fairly long filler line\n" * 200
+        for _ in (1, 2):
+            self.draft(fat)
+            self.cli("write", "--mode", "memory")
+        self.cli("context")
+        self.draft(fat)
+        self.assertIn("Attempt 1 of 3", self.cli("write", "--mode", "memory").stderr)
+
     def test_a_success_resets_the_attempt_counter(self):
         self.init_git()
         self.draft("## State\n" + "x\n" * 300)

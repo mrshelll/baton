@@ -84,7 +84,7 @@ class TestTheRequest(Base):
         self.assertIn("66%", out["systemMessage"])
         # Copy the compaction request by mistake and the model goes looking for
         # a summary that does not exist.
-        self.assertNotIn("just been compacted", out["reason"])
+        self.assertNotIn("was compacted", out["reason"])
 
     def test_by_default_it_asks_before_writing(self):
         _, out, _ = self.stop(66)
@@ -316,7 +316,7 @@ class TestWithTheMod(Base):
         # threshold: the panel does not replace it.
         self.compact()
         _, out, _ = self.stop(transcript=self.at_1m(20), baton_mod=True)
-        self.assertIn("just been compacted", out["reason"])
+        self.assertIn("was compacted", out["reason"])
 
 
 class TestWithTheCompaction(Base):
@@ -324,7 +324,7 @@ class TestWithTheCompaction(Base):
         self.configure(cooldown=0)
         self.compact()
         _, out, _ = self.stop(70)
-        self.assertIn("just been compacted", out["reason"])
+        self.assertIn("was compacted", out["reason"])
         self.assertEqual(self.state()["fired"], [])
         _, out, _ = self.stop(70)
         self.assertIn("70%", out["reason"])
@@ -334,7 +334,7 @@ class TestWithTheCompaction(Base):
         self.stop(66)
         self.compact()
         _, out, _ = self.stop(20)
-        self.assertIn("just been compacted", out["reason"])
+        self.assertIn("was compacted", out["reason"])
 
     def test_a_compaction_clears_the_thresholds(self):
         # It moves the baseline: 90% becomes 20%, and the thresholds already met
@@ -464,6 +464,14 @@ class TestTheEarlyWarning(Base):
         self.assertIn("61%", out["hookSpecificOutput"]["additionalContext"])
         _, out, _ = self.batch(62)
         self.assertIsNone(out)
+
+    def test_it_holds_back_the_model_and_not_the_user(self):
+        # What the user asks for still gets done, and no offer is announced: with
+        # the mod drawing, the band makes it and the model never does.
+        _, out, _ = self.batch(61)
+        context = out["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("if the user asks for something new, do it", context)
+        self.assertNotIn("will soon offer", context)
 
     def test_below_the_watch_mark_nothing(self):
         _, out, _ = self.batch(50)

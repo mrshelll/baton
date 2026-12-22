@@ -32,6 +32,22 @@ class TestCorruptState(BaseCase):
                 self.p.deliveries.write_text(content, encoding="utf-8")
                 storage.record_delivery(self.p, "fingerprint123")
 
+    def test_an_odd_delivery_count_starts_over(self):
+        # It raised, so the session got no handoff, and so did every one after.
+        for value in ("abc", [1], None, {}):
+            with self.subTest(value=value):
+                self.p.deliveries.write_text(json.dumps(
+                    {"fingerprint": "fingerprint123", "times": value}), encoding="utf-8")
+                self.assertIsNone(storage.record_delivery(self.p, "fingerprint123"))
+
+    def test_an_odd_list_of_waiting_sessions(self):
+        for value in ("abc", 3, None, {}, [1, None]):
+            with self.subTest(value=value):
+                self.p.pending.write_text(json.dumps({"waiting": value}), encoding="utf-8")
+                self.assertFalse(storage.has_pending(self.p, 0, "s1"))
+                storage.arm_pending(self.p, "s1")
+                storage.consume_pending(self.p, "s1")
+
     def test_corrupt_pending_does_not_raise(self):
         for content in self.junk():
             with self.subTest(content=content):

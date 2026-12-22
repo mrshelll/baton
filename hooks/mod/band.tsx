@@ -1,4 +1,4 @@
-import type { ElementTable, RenderElement } from 'claude-code'
+import type { AbovePromptRow, ElementTable, RenderElement } from 'claude-code'
 import type { PanelData, PanelStrings } from '../../types'
 
 /**
@@ -9,14 +9,22 @@ import type { PanelData, PanelStrings } from '../../types'
  * fits them.
  *
  * The section sits in a frame shared with agents-panel (the spec's «Adenda
- * (2026-10-22)»): each mod draws a Box keyed `<mod>:section`, and whichever hook
- * runs last rebuilds the one frame, keyed `band:frame`, from the sections
- * beneath plus its own, in a fixed order. agents-panel's `hooks/views/frame.tsx`
+ * (2026-12-21)»): the engine asks each mod for its own row of the band and shows
+ * it to no other, so each draws a Box keyed `<mod>:section` there, with no border;
+ * then, where the engine stacks the rows (`AbovePromptList`), one mod gathers the
+ * sections in the one frame, keyed `band:shared`, in a fixed order, and any other
+ * finds them framed and leaves them. agents-panel's `hooks/views/frame.tsx`
  * draws the same tree.
  */
 
-/** The shared frame's key: what a hook looks for beneath to merge into. */
-export const FRAME_KEY = 'band:frame'
+/**
+ * The shared frame's key: how a hook knows another mod already framed the
+ * sections. Not `band:frame`, which agents-panel 0.4.0 and baton 0.6.3 put on the
+ * frame each draws in its own row.
+ */
+export const FRAME_KEY = 'band:shared'
+/** The key of the frame a mod draws in its own answer: the one those versions merge into. */
+const OWN_FRAME_KEY = 'band:frame'
 /** baton's section in the frame. */
 export const SECTION_KEY = 'baton:section'
 /** agents-panel's, which goes first. */
@@ -183,7 +191,7 @@ export function section(t: ElementTable<'terminal'>, m: BandModel, act: BandActi
 /**
  * True when nothing beneath drew the band: nothing, or the engine's own node
  * (`{ type: 'engine', ref }`), which is what `next(e)` resolves to when no plugin drew.
- * Anything else is another plugin's tree. The same definition as agents-panel's.
+ * Anything else is another plugin's tree.
  */
 export function isEmptyBand(tree: unknown): boolean {
   return tree === null || tree === undefined || (typeof tree === 'object' && (tree as { type?: unknown }).type === 'engine')
@@ -207,33 +215,26 @@ function isBox(node: unknown): boolean {
 }
 
 /** A section: a Box keyed `<name>:section`, with a name before the suffix. */
-function isSection(node: unknown): node is RenderElement {
+export function isSection(node: unknown): node is RenderElement {
   const key = keyOf(node)
   return isBox(node) && key !== undefined && key.length > ':section'.length && key.endsWith(':section')
 }
 
 /**
- * The sections of a shared frame, in the order they sit; its dividers and
- * anything else dropped. Null when the tree is no frame (nothing, the engine's
- * node, a card, a column).
+ * True when `tree` holds the shared frame. Its key alone tells: what is inside
+ * may be the engine's own node, which shows no section.
  */
-export function sectionsOf(tree: unknown): RenderElement[] | null {
-  if (!isBox(tree) || keyOf(tree) !== FRAME_KEY) return null
-  const children = (tree as Node).children
-  return Array.isArray(children) ? children.filter(isSection) : []
+export function isFramed(tree: unknown): boolean {
+  if (isBox(tree) && keyOf(tree) === FRAME_KEY) return true
+  const children = typeof tree === 'object' && tree !== null ? (tree as Node).children : undefined
+  return Array.isArray(children) && children.some(isFramed)
 }
 
 /** The fixed places: agents-panel's section first, baton's second, any other after them. */
 const RANK: Readonly<Record<string, number>> = { [AGENTS_SECTION_KEY]: 0, [SECTION_KEY]: 1 }
 
-/**
- * `theirs` without any baton section (a stale one is replaced, never doubled),
- * plus `mine`, in the fixed order; others keep the order they came in (the sort
- * is stable).
- */
-export function merged(theirs: readonly RenderElement[], mine: RenderElement): RenderElement[] {
-  const all = [...theirs.filter(s => keyOf(s) !== SECTION_KEY), mine]
-  return all.sort((a, b) => (RANK[keyOf(a) ?? ''] ?? 2) - (RANK[keyOf(b) ?? ''] ?? 2))
+function rankOf(row: AbovePromptRow): number {
+  return RANK[keyOf(row.tree) ?? ''] ?? 2
 }
 
 /**
@@ -241,25 +242,52 @@ export function merged(theirs: readonly RenderElement[], mine: RenderElement): R
  * sections in a column, a dim `─` row of the inner width between two of them.
  * The divider's props and text are agents-panel's, so both build one tree.
  */
-export function frame(t: ElementTable<'terminal'>, sections: readonly RenderElement[], inner: number): RenderElement {
+export function frame(t: ElementTable<'terminal'>, sections: readonly RenderElement[], inner: number, key = FRAME_KEY): RenderElement {
   const { Box, Text } = t
   const rule = '─'.repeat(Math.max(1, inner))
   return (
-    <Box key={FRAME_KEY} borderStyle="round" borderColor="claude" borderDimColor flexDirection="column" paddingX={1}>
+    <Box key={key} borderStyle="round" borderColor="claude" borderDimColor flexDirection="column" paddingX={1}>
       {sections.flatMap((s, i) => (i === 0 ? [s] : [<Text wrap="truncate-end" dimColor>{rule}</Text>, s]))}
     </Box>
   )
 }
 
 /**
- * baton's section with what was drawn beneath it: over nothing, a frame with
- * baton's section alone; over a shared frame, that frame rebuilt with baton's
- * section in its place; under any other tree (a clear-questions card), a column
- * with theirs above and baton's own frame below. The column takes no key.
+ * The whole band: the sections among `rows` in one frame, in the fixed order
+ * (the sort is stable), below the rows that are none (a clear-questions card).
+ * `draw` has the engine draw some of the rows: a row's own tree is only a copy,
+ * which must not be put in an answer. `below` is what it draws for all of them,
+ * the answer when no row is a section or a mod beneath already framed them.
  */
-export function compose(t: ElementTable<'terminal'>, below: RenderElement, mine: RenderElement, inner: number): RenderElement {
-  if (isEmptyBand(below)) return frame(t, [mine], inner)
-  const theirs = sectionsOf(below)
-  if (theirs !== null) return frame(t, merged(theirs, mine), inner)
-  return { type: 'Box', props: { flexDirection: 'column' }, children: [below, frame(t, [mine], inner)] }
+export async function arrange(
+  t: ElementTable<'terminal'>,
+  rows: readonly AbovePromptRow[],
+  below: RenderElement,
+  draw: (rows: readonly AbovePromptRow[]) => Promise<RenderElement>,
+  inner: number,
+): Promise<RenderElement> {
+  const sections = rows.filter(row => isSection(row.tree)).sort((a, b) => rankOf(a) - rankOf(b))
+  if (sections.length === 0 || isFramed(below)) return below
+  const drawn: RenderElement[] = []
+  for (const row of sections) drawn.push(await draw([row]))
+  // A mod beneath that failed on the whole band may still have framed each row.
+  if (drawn.some(isFramed)) return below
+  const framed = frame(t, drawn, inner)
+  const others = rows.filter(row => !isSection(row.tree))
+  return others.length === 0 ? framed : column(await draw(others), framed)
+}
+
+/** Two trees, one above the other. The column takes no key. */
+function column(above: RenderElement, below: RenderElement): RenderElement {
+  return { type: 'Box', props: { flexDirection: 'column' }, children: [above, below] }
+}
+
+/**
+ * For a Claude Code from before the band had a row per mod, where a hook's answer
+ * is the whole band: baton's own frame, below whatever the others drew, which
+ * would be lost otherwise.
+ */
+export function stacked(t: ElementTable<'terminal'>, below: RenderElement, mine: RenderElement): RenderElement {
+  const framed = frame(t, [mine], 1, OWN_FRAME_KEY)
+  return isEmptyBand(below) ? framed : column(below, framed)
 }

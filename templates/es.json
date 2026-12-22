@@ -87,6 +87,7 @@
   },
   "receipt": {
     "handoff": "baton: traspaso inyectado -- modo {mode}, {lines} líneas, escrito {age}{extra}",
+    "held": "baton: el traspaso ya está en esta conversación -- modo {mode}, escrito {age}{extra}",
     "stale": ", y el código cambió desde entonces",
     "section_label": "  {label}",
     "tail": "  ({parts})",
@@ -115,7 +116,7 @@
     "again": "Si ya se escribió un traspaso antes en esta sesión, reescríbelo ENTERO: ha envejecido, y lo que dice del estado del trabajo probablemente ya no es cierto.\n\n",
     "ask": "NO escribas nada todavía. Pregunta al usuario en UNA línea si pausa aquí y escribe el traspaso, para seguir en una sesión nueva; por ejemplo: \"Vamos por el {percent}% del contexto{limit}: ¿escribo el traspaso ahora para que sigas en una sesión nueva?\". Si dice que sí, escríbelo siguiendo el skill `baton`. Si dice que no, sigue con lo que estabas haciendo: baton no volverá a preguntar en este umbral.",
     "write": "Escribe el traspaso ahora siguiendo el skill `baton`: pide el contexto con `baton.py context`, redacta SOLO el cuerpo en el fichero de borrador y escríbelo con `baton.py write --mode <memory|continue>`. Después dile al usuario en una línea que el traspaso está escrito y que es buen momento para seguir en una sesión nueva.",
-    "watch": "baton: esta sesión ha consumido cerca del {percent}% de su ventana de contexto{limit}. No empieces una tarea nueva a partir de aquí: termina la que está en curso. baton ofrecerá pronto escribir el traspaso para seguir en una sesión nueva.",
+    "watch": "baton: esta sesión ha consumido cerca del {percent}% de su ventana de contexto{limit}. Termina la tarea en curso y no empieces otra por tu cuenta; si el usuario te pide algo nuevo, hazlo. baton se ocupa de proponer el traspaso: ahora no tienes que hacer nada al respecto.",
     "notice_ask": "baton: contexto al {percent}%{limit} -- Claude te preguntará si escribe el traspaso.",
     "notice_write": "baton: contexto al {percent}%{limit} -- Claude está escribiendo el traspaso.",
     "limit": "; Claude Code compacta hacia los {compact_at}",

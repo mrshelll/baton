@@ -131,6 +131,8 @@ def cmd_context(args) -> int:
     if code:
         return code
     root, cfg, paths, strings = ctx.target.path, ctx.cfg, ctx.paths, ctx.strings
+    # A handoff begins here: the failures of one abandoned halfway are not its own.
+    _clear_attempts(paths)
     snap = gitinfo.snapshot(root)
     limits = cfg["limits"]
     out = [
@@ -178,11 +180,14 @@ def cmd_context(args) -> int:
     return OK
 
 
-def _attempts(paths: storage.Paths, fingerprint: str) -> int:
-    """How many times in a row THIS draft has failed on budget."""
+def _attempts(paths: storage.Paths) -> int:
+    """How many times in a row a draft has failed on budget here. Whatever the
+    draft: every retry is a rewritten one, and a counter that started over with
+    each would never reach the last attempt it announces. A write clears it, and
+    so does the `context` a new handoff begins with."""
     try:
         data = json.loads(paths.attempts.read_text(encoding="utf-8"))
-        if not isinstance(data, dict) or data.get("fingerprint") != fingerprint:
+        if not isinstance(data, dict):
             return 0
         when = storage.from_utc(data.get("ts"))
         if when is None or (datetime.now(timezone.utc) - when) > timedelta(minutes=30):
@@ -192,12 +197,18 @@ def _attempts(paths: storage.Paths, fingerprint: str) -> int:
         return 0
 
 
-def _record_attempt(paths: storage.Paths, fingerprint: str, n: int) -> None:
+def _clear_attempts(paths: storage.Paths) -> None:
+    try:
+        paths.attempts.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _record_attempt(paths: storage.Paths, n: int) -> None:
     try:
         paths.ensure_local()
-        paths.attempts.write_text(json.dumps(
-            {"fingerprint": fingerprint, "attempts": n, "ts": storage.now_utc()}),
-            encoding="utf-8")
+        paths.attempts.write_text(
+            json.dumps({"attempts": n, "ts": storage.now_utc()}), encoding="utf-8")
     except OSError:
         pass
 
@@ -246,10 +257,9 @@ def cmd_write(args) -> int:
         return INVALID
 
     if not verdict.fits:
-        fingerprint = document.fingerprint(final, strings["context_section"])
-        attempt = _attempts(paths, fingerprint) + 1
+        attempt = _attempts(paths) + 1
         if attempt < MAX_ATTEMPTS:
-            _record_attempt(paths, fingerprint, attempt)
+            _record_attempt(paths, attempt)
             print(budget.report(verdict, parsed.body, attempt, MAX_ATTEMPTS, strings,
                                 str(paths.document)), file=sys.stderr)
             return OVER_BUDGET
@@ -261,6 +271,12 @@ def cmd_write(args) -> int:
     except (storage.BusyError, storage.StorageError) as exc:
         print(f"baton: {exc}", file=sys.stderr)
         return ENVIRONMENT
+    session = os.environ.get("BATON_SESSION_ID", "")
+    storage.note_author(paths, session,
+                        document.fingerprint(final, strings["context_section"]), args.mode)
+    # A compaction with no project loaded left its request at the root, whichever
+    # project the handoff turned out to be for.
+    storage.withdraw_request(storage.Paths(ctx.root), session)
 
     m = budget.measure(final)
     print(strings["cli"]["written"].format(path=paths.document))

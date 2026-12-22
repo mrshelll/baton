@@ -168,6 +168,7 @@ class TestSessionStartPassesTheRootToBash(Base):
         lines = env_file.read_text(encoding="utf-8").splitlines()
         self.assertEqual(lines[0], "export OTHER=1")
         self.assertEqual(lines[1], f"export BATON_PROJECT_DIR='{self.project}'")
+        self.assertEqual(lines[2], "export BATON_SESSION_ID=test-session")
 
     def test_even_where_baton_is_not_enabled_yet(self):
         storage.Paths(self.project).document.unlink()
