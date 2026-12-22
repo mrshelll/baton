@@ -4,7 +4,7 @@
 
 *[English](README.md) · **Español***
 
-[![tests](https://img.shields.io/badge/tests-628-brightgreen)](tests/)
+[![tests](https://img.shields.io/badge/tests-654-brightgreen)](tests/)
 [![python](https://img.shields.io/badge/python-3%20stdlib-blue)](#requisitos)
 [![licencia](https://img.shields.io/badge/licencia-MIT-lightgrey)](LICENSE)
 
@@ -148,20 +148,28 @@ sequenceDiagram
 - **Al 85 %**, si seguiste trabajando igualmente, pregunta una vez más, y el
   traspaso se reescribe entero: el del 65 % ya envejeció.
 
-**Cómo sabe cuánto se ha llenado la ventana.** Los hooks no reciben ningún dato
-del contexto. El transcript de la sesión sí: cada respuesta guarda el `usage` de
+**Cómo sabe cuánto se ha llenado la ventana.** A los hooks nadie les dice cuánto
+contexto se ha usado. El transcript de la sesión sí: cada respuesta guarda el `usage` de
 su petición, y `input_tokens + cache_creation_input_tokens + cache_read_input_tokens`
 es exactamente el contexto que ocupó esa petición —la misma suma que pinta la
-statusline—. El tamaño de la ventana sale del modelo: baton lleva la tabla que usa
-el propio Claude Code, y lee el modelo del transcript *con* su sufijo `[1m]`,
-porque `message.model` nunca lo trae. La frontera no va por familias —dentro de
-Opus cambia en 4.7, dentro de Sonnet en 5—, y por eso es una tabla y no una regla.
+statusline—. El tamaño de la ventana lo da el propio Claude Code, que se lo pasa a
+los hooks junto con el modelo activo: un modelo nuevo no necesita nada de baton.
 
-Un modelo más nuevo que la tabla arranca en 200k y se **aprende**: una sesión que
-llega a N tokens es la prueba de que la ventana tiene al menos N, así que el tamaño
-solo sube. `CLAUDE_CODE_MAX_CONTEXT_TOKENS`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, el
+Un Claude Code más antiguo no manda ese tamaño. Solo entonces baton recurre a una
+tabla con los modelos de su época, y un modelo que la tabla no conoce arranca en
+200k y se **aprende**: una sesión que llega a N tokens es la prueba de que la
+ventana tiene al menos N, así que el tamaño solo sube. `CLAUDE_CODE_MAX_CONTEXT_TOKENS`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, el
 ajuste `autoCompactWindow` de Claude Code y `context_window.budget_tokens` mandan
-sobre la tabla.
+sobre los dos.
+
+**Cuando Claude Code compacta antes de llenar la ventana.** Pasa a menudo: un
+modelo de 1M puede estar puesto para compactar cerca de los 400k, y el 65 % de la
+ventana llegaría mucho después. Por eso el mod de baton le pregunta a Claude Code
+dónde está ese punto, en vivo, y los umbrales cuentan el camino hasta lo que llegue
+antes: la compactación o el final de la ventana. El porcentaje que lees sigue siendo
+el real, con el motivo al lado: `contexto al 24%; Claude Code compacta hacia los
+367k`. Sin el mod, los hooks no pueden conocer ese punto y los umbrales cuentan solo
+la ventana; el traspaso que se escribe al compactar te sigue cubriendo.
 
 **Por qué los umbrales se quedan en 95.** Redactar un traspaso cuesta unos miles
 de tokens. Al 65 % no es nada; en el mismo borde podría disparar la compactación
@@ -727,10 +735,10 @@ Todo es opcional. `~/.claude/baton.json` para tu preferencia general,
 | `discovery.depth` | `2` | Cuántos niveles se buscan proyectos (1-4). **Solo en la raíz** |
 | `discovery.max_dirs` | `400` | Tope de carpetas miradas por escaneo |
 | `context_window.enabled` | `true` | El traspaso que se pide cuando la ventana se llena |
-| `context_window.watch_at` | `60` | % en el que se le dice al modelo, una vez, que vaya cerrando; `0` lo apaga |
-| `context_window.thresholds` | `[65, 85]` | % en los que baton pide el traspaso al terminar el turno: de 1 a 4 valores, ninguno por encima de 95 |
+| `context_window.watch_at` | `60` | % en el que se le dice al modelo, una vez, que vaya cerrando; `0` lo apaga. Del camino hasta la compactación, cuando llega antes de llenarse la ventana |
+| `context_window.thresholds` | `[65, 85]` | % en los que baton pide el traspaso al terminar el turno, contados igual: de 1 a 4 valores, ninguno por encima de 95 |
 | `context_window.confirm` | `true` | Preguntarte antes de escribir; `false` escribe directamente |
-| `context_window.budget_tokens` | `0` | Tamaño de la ventana en tokens; `0` lo deduce del modelo |
+| `context_window.budget_tokens` | `0` | Tamaño de la ventana en tokens; `0` usa el que informa Claude Code |
 | `context_window.min_tokens` | `40000` | Por debajo de estos tokens no salta nada, diga lo que diga el porcentaje |
 
 `cooldown_minutes` y `context_window` se leen de la carpeta donde corre la sesión,
@@ -887,7 +895,7 @@ Un hook que no dispara no da error: no da nada. Por eso hay cuatro capas:
 ya dijiste que no en ese umbral durante esta sesión; salió otra petición hace
 menos de 30 minutos (`cooldown_minutes`); o el tamaño de la ventana está mal.
 `doctor` muestra la última lectura, el tamaño que usó y **de dónde salió** —
-`model`, `env`, `settings`, `config`, `calibrated` o `default`—. Compáralo con tu
+`claude-code`, `env`, `settings`, `config`, `model`, `calibrated` o `default`—. Compáralo con tu
 statusline: el tamaño de la ventana tiene que coincidir exacto —los tokens van una
 respuesta por detrás—. Si el tamaño está mal, fija `context_window.budget_tokens`.
 
@@ -903,7 +911,7 @@ La franja y el panel necesitan un Claude Code que cargue mods (hecho sobre
 ./tests/run.sh
 ```
 
-628 tests con `unittest` de la stdlib: **sin Claude Code y sin instalar nada**. Los
+654 tests con `unittest` de la stdlib: **sin Claude Code y sin instalar nada**. Los
 de hooks invocan el script como subproceso con stdin JSON, igual que el harness,
 porque es la única forma de cubrir el contrato real. Los proyectos temporales se
 crean bajo una ruta con espacio y tilde, para que el caso raro sea el caso base.

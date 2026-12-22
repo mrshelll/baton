@@ -4,7 +4,7 @@
 
 ***English** · [Español](README.es.md)*
 
-[![tests](https://img.shields.io/badge/tests-628-brightgreen)](tests/)
+[![tests](https://img.shields.io/badge/tests-654-brightgreen)](tests/)
 [![python](https://img.shields.io/badge/python-3%20stdlib-blue)](#requirements)
 [![licence](https://img.shields.io/badge/licence-MIT-lightgrey)](LICENSE)
 
@@ -147,21 +147,28 @@ sequenceDiagram
 - **At 85%**, if you carried on anyway, it asks once more, and the handoff is
   rewritten whole: the one from 65% has aged.
 
-**How it knows how full the window is.** Hooks receive no figure about the
-context. The session transcript does: every answer records the `usage` of its
+**How it knows how full the window is.** Hooks are not told how much context is
+used. The session transcript is: every answer records the `usage` of its
 request, and `input_tokens + cache_creation_input_tokens + cache_read_input_tokens`
 is exactly the context that request occupied — the same sum the statusline
-paints. The window size comes from the model: baton carries the table Claude Code
-itself uses, and reads the model from the transcript *with* its `[1m]` suffix,
-because `message.model` never carries it. The frontier does not follow the family
-— within Opus it moves at 4.7, within Sonnet at 5 — which is why it is a table and
-not a rule.
+paints. The window size comes from Claude Code itself, which hands it to the hooks
+with the active model, so a new model needs nothing from baton.
 
-A model newer than the table starts at 200k and is **learnt**: a session that
-reaches N tokens is proof the window holds at least N, so the size only ever goes
-up. `CLAUDE_CODE_MAX_CONTEXT_TOKENS`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, Claude
+An older Claude Code does not send that size. Only then does baton fall back to a
+table of the models of its time, and a model the table does not know starts at
+200k and is **learnt**: a session that reaches N tokens is proof the window holds
+at least N, so the size only ever goes up. `CLAUDE_CODE_MAX_CONTEXT_TOKENS`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, Claude
 Code's `autoCompactWindow` setting and `context_window.budget_tokens` all win over
-the table.
+both.
+
+**When Claude Code compacts before the window is full.** It often does: a 1M
+model can be set to compact near 400k, and 65% of the window would come long
+after. So baton's mod asks Claude Code where that point is, live, and the
+thresholds count on the way to whichever comes first, the compaction or the end
+of the window. The percentage you read is still the real one, with the reason
+beside it: `context at 24%; Claude Code compacts at about 367k`. Without the
+mod the hooks cannot know that point, and the thresholds count on the window
+alone; the handoff written while compacting still covers you.
 
 **Why the thresholds stop at 95.** Drafting a handoff costs a few thousand tokens.
 At 65% that is nothing; at the very edge it could trigger the compaction it exists
@@ -721,10 +728,10 @@ All optional. `~/.claude/baton.json` for your general preference,
 | `discovery.depth` | `2` | How far down projects are looked for (1-4). **Root only** |
 | `discovery.max_dirs` | `400` | Cap on directories examined per scan |
 | `context_window.enabled` | `true` | The handoff asked for when the window fills |
-| `context_window.watch_at` | `60` | % at which the model is told, once, to wrap up; `0` disables |
-| `context_window.thresholds` | `[65, 85]` | % at which baton asks for the handoff at the end of a turn: 1 to 4 values, none above 95 |
+| `context_window.watch_at` | `60` | % at which the model is told, once, to wrap up; `0` disables. Of the way to the compaction, when that comes before the window fills |
+| `context_window.thresholds` | `[65, 85]` | % at which baton asks for the handoff at the end of a turn, counted the same way: 1 to 4 values, none above 95 |
 | `context_window.confirm` | `true` | Ask you before writing; `false` writes straight away |
-| `context_window.budget_tokens` | `0` | Window size in tokens; `0` works it out from the model |
+| `context_window.budget_tokens` | `0` | Window size in tokens; `0` takes the size Claude Code reports |
 | `context_window.min_tokens` | `40000` | Nothing fires below this many tokens, whatever the percentage says |
 
 `cooldown_minutes` and `context_window` are read from the folder the session runs
@@ -875,8 +882,8 @@ A hook that doesn't fire gives no error: it gives nothing. Hence four layers:
 **"It never asked, and I was past 65%."** In order of likelihood: you already
 said no at that threshold in this session; another request went out less than 30
 minutes earlier (`cooldown_minutes`); or the window size is wrong. `doctor` prints
-the last reading, the size it used and **where that size came from** — `model`,
-`env`, `settings`, `config`, `calibrated` or `default`. Compare it with your
+the last reading, the size it used and **where that size came from** —
+`claude-code`, `env`, `settings`, `config`, `model`, `calibrated` or `default`. Compare it with your
 statusline: the window size must match exactly — the tokens trail it by the last
 answer. If the size is wrong, set `context_window.budget_tokens`.
 
@@ -892,7 +899,7 @@ The band and the panel need a Claude Code that loads mods (built against
 ./tests/run.sh
 ```
 
-628 tests on the stdlib's `unittest`: **no Claude Code, nothing to install**. The
+654 tests on the stdlib's `unittest`: **no Claude Code, nothing to install**. The
 hook tests invoke the script as a subprocess with JSON on stdin, exactly like the
 harness, because that is the only way to cover the real contract. Temporary
 projects are created under a path with a space and an accent, so the awkward case

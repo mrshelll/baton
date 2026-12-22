@@ -580,8 +580,9 @@ def read_window(paths: Paths, session_id: str) -> dict:
     """What the context trigger remembers, cleaned field by field.
 
     `marks` (the largest context seen per model) outlive the session: they are
-    what was learnt about the window. `fired`, `announced` and `warned` belong to
-    ONE session and start over when the session changes -- a /clear asks again.
+    what was learnt about the window. `fired`, `announced`, `warned` and
+    `compact_at` (where Claude Code compacts, 0 when unknown) belong to ONE
+    session and start over when the session changes -- a /clear asks again.
 
     `announced` maps a tier, as text, to when it was announced: the panel
     compares it with the handoff's date to show whichever is newer. Records
@@ -591,7 +592,7 @@ def read_window(paths: Paths, session_id: str) -> dict:
     marks = ({k: v for k, v in marks.items() if isinstance(k, str) and _is_count(v) and v > 0}
              if isinstance(marks, dict) else {})
     state = {"session": session_id, "marks": marks, "fired": [], "announced": {},
-             "warned": False, "last": {}}
+             "warned": False, "compact_at": 0, "last": {}}
     if data.get("session") == session_id:
         fired = data.get("fired")
         if isinstance(fired, list):
@@ -602,13 +603,23 @@ def read_window(paths: Paths, session_id: str) -> dict:
                                   if isinstance(k, str) and k.isdigit()
                                   and from_utc(v) is not None}
         state["warned"] = data.get("warned") is True
+    if data.get("compact_session") == session_id and _is_count(data.get("compact_at")):
+        state["compact_at"] = data["compact_at"]
     if isinstance(data.get("last"), dict):
         state["last"] = data["last"]
     return state
 
 
 def save_window(paths: Paths, state: dict) -> None:
-    write_json(paths.window, state)
+    write_json(paths.window, dict(state, compact_session=state.get("session")))
+
+
+def note_compact_at(paths: Paths, session_id: str, tokens: int) -> None:
+    """Record where Claude Code compacts this session and nothing else. The file
+    may hold what ANOTHER session of the project already announced, and saving a
+    whole state over it would make that session say it all again."""
+    write_json(paths.window, dict(read_json(paths.window),
+                                  compact_at=tokens, compact_session=session_id))
 
 
 def stamp_announced(state: dict, tiers) -> None:

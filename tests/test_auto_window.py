@@ -346,7 +346,106 @@ class TestWithTheCompaction(Base):
         self.assertEqual(self.state()["announced"], {})
 
 
+class TestAheadOfTheCompaction(Base):
+    """A 1M model that Claude Code compacts at 367k: 65% of the window would
+    come long after, so the thresholds count on the way to that point."""
+
+    EARLY = {"context_window": {"context_window_size": 1_000_000}, "baton_compact_at": 367_000}
+
+    def used(self, thousands):
+        model = "claude-future-9"
+        return str(self.transcript([self.identity(model),
+                                    self.answer(thousands * 1_000, model=model)]))
+
+    def tools(self, thousands, session="s1", **extra):
+        payload = self.payload("PostToolBatch", session_id=session, tool_calls=[], **extra)
+        payload["transcript_path"] = self.used(thousands)
+        return self.run_hook("tool-batch", payload, env=self.env())
+
+    def test_it_asks_before_and_says_why(self):
+        rc, out, err = self.stop(transcript=self.used(240), **self.EARLY)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out["decision"], "block")
+        for text in (out["systemMessage"], out["reason"]):
+            self.assertIn("24%", text)
+            self.assertIn("367k", text)
+        self.assertEqual(self.state()["last"]["compact_at"], 367_000)
+
+    def test_below_that_it_stays_quiet(self):
+        _, out, _ = self.stop(transcript=self.used(230), **self.EARLY)
+        self.assertIsNone(out)
+
+    def test_the_early_warning_comes_before_too(self):
+        _, out, _ = self.tools(221, **self.EARLY)
+        text = out["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("22%", text)
+        self.assertIn("367k", text)
+
+    def test_the_point_is_not_mentioned_when_the_percentage_explains_itself(self):
+        _, out, _ = self.stop(transcript=self.used(700), **dict(self.EARLY, baton_compact_at=967_000))
+        self.assertIn("70%", out["systemMessage"])
+        self.assertNotIn("967k", out["systemMessage"] + out["reason"])
+
+    def test_a_stop_that_skipped_the_mod_uses_what_the_tools_said(self):
+        # On a Team account a built-in plugin sends the Stop on past the mod.
+        self.tools(100, **self.EARLY)
+        bare = {"context_window": self.EARLY["context_window"]}
+        _, out, _ = self.stop(transcript=self.used(240), **bare)
+        self.assertEqual(out["decision"], "block")
+
+    def test_the_tools_correct_it_even_after_the_warning(self):
+        self.tools(225, **self.EARLY)
+        self.tools(226, **dict(self.EARLY, baton_compact_at=967_000))
+        self.assertEqual(self.state()["compact_at"], 967_000)
+
+    def test_another_session_s_tools_do_not_erase_what_this_one_said(self):
+        self.tools(230, **self.EARLY)
+        self.tools(10, session="s2", **self.EARLY)
+        _, out, _ = self.tools(231, **self.EARLY)
+        self.assertIsNone(out, "warned twice")
+
+    def test_a_switch_to_a_bigger_model_is_not_blamed_on_the_compaction(self):
+        # 170k met the 85% of a 200k model; on a 1M one it is 17%, far from 967k.
+        small = {"context_window": {"context_window_size": 200_000}, "baton_compact_at": 0}
+        self.stop(transcript=self.used(170), baton_mod=True, **small)
+        self.stop(transcript=self.used(171), baton_mod=True,
+                  **dict(self.EARLY, baton_compact_at=967_000))
+        panel = json.loads(self.cli("panel", "--json", "--session", "s1").stdout)
+        self.assertEqual(panel["threshold"], {"percent": 17, "tier": 85})
+        self.assertNotIn("967k", panel["strings"]["band_threshold"])
+
+    def test_another_session_starts_without_it(self):
+        self.tools(100, **self.EARLY)
+        bare = {"context_window": self.EARLY["context_window"]}
+        _, out, _ = self.stop(transcript=self.used(240), session="s2", **bare)
+        self.assertIsNone(out)
+
+    def test_the_panel_and_the_doctor_say_why(self):
+        self.stop(transcript=self.used(240), baton_mod=True, **self.EARLY)
+        panel = json.loads(self.cli("panel", "--json", "--session", "s1").stdout)
+        self.assertEqual(panel["state"], "threshold")
+        self.assertEqual(panel["threshold"], {"percent": 24, "tier": 65})
+        for key in ("band_threshold", "status_threshold"):
+            self.assertIn("{percent}", panel["strings"][key])
+            self.assertIn("367k", panel["strings"][key])
+        self.assertIn("367,000", self.cli("doctor").stdout)
+
+
 class TestCalibration(Base):
+    def test_a_model_newer_than_baton_is_measured_against_its_real_window(self):
+        # 160k of 1M is 16%; against the assumed 200k it read 80% and warned.
+        future = self.at(80, model="claude-future-9")
+        size = {"context_window": {"context_window_size": 1_000_000}}
+        payload = self.payload("PostToolBatch", session_id="s1", tool_calls=[],
+                               transcript_path=future, **size)
+        rc, out, err = self.run_hook("tool-batch", payload, env=self.env())
+        self.assertEqual((rc, out), (0, None), err)
+        rc, out, err = self.stop(transcript=future, **size)
+        self.assertEqual((rc, out), (0, None), err)
+        last = self.state()["last"]
+        self.assertEqual((last["percent"], last["budget"], last["source"]),
+                         (16, 1_000_000, "claude-code"))
+
     def test_a_model_the_table_does_not_know_is_learnt(self):
         # 450k tokens on an assumed 200k window would read 225%: the observation
         # proves the window is bigger, and that is remembered.

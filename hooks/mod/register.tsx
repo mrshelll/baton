@@ -106,6 +106,44 @@ async function marked<E extends object>($: EngineInterface, e: E, drawn: Promise
   return { ...e, baton_mod: true }
 }
 
+/** How long a batch of tools reuses the last figure: a breakdown is counted anew each time. */
+const COMPACTION_FRESH_MS = 60_000
+
+/** The last answer of `compactsAt`, for the model it was asked about. */
+let compaction: { at: number; model: string | undefined; tokens: number } | null = null
+
+/**
+ * The tokens at which Claude Code compacts this session: 0 with auto-compaction
+ * off, null when the engine will not say. Only the engine knows it (it is tuned
+ * per model and account, and `/autocompact` moves it), so it is asked, never
+ * written down. `summary` estimates locally and sends no request.
+ */
+async function compactsAt($: EngineInterface, model: string | undefined, isReusable: boolean): Promise<number | null> {
+  try {
+    const now = await $.clock.now()
+    if (isReusable && compaction !== null && compaction.model === model && now - compaction.at < COMPACTION_FRESH_MS) {
+      return compaction.tokens
+    }
+    const breakdown = (await $.session.usage({ breakdown: 'summary' })).context.breakdown
+    if (breakdown === undefined) return null
+    const tokens = breakdown.isAutoCompactEnabled ? (breakdown.autoCompactThreshold ?? 0) : 0
+    compaction = { at: now, model, tokens }
+    return tokens
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The event with `baton_compact_at`, so baton's Python hooks can ask before the
+ * compaction and not after; unchanged when there is no figure. On any surface:
+ * the hooks ask everywhere. `compacts_at` in lib/window.py reads it.
+ */
+async function withCompaction<E extends { model?: string }>($: EngineInterface, e: E, isReusable: boolean): Promise<E> {
+  const tokens = await compactsAt($, e.model, isReusable)
+  return tokens === null ? e : { ...e, baton_compact_at: tokens }
+}
+
 /**
  * What the band's Buttons run. Each press settles on its own (the Button's
  * `onPress` never throws): a failure is a toast in the project's language,
@@ -264,7 +302,10 @@ export const register: Register = on => {
     void openOnItsOwn($, e.source).catch(() => undefined)
     return answered
   }).catch(($, e, next) => next(e))
-  on('classic.Stop', async ($, e, next) => next(await marked($, e))).catch(($, e, next) => next(e))
+  on('classic.Stop', async ($, e, next) => next(await withCompaction($, await marked($, e), false))).catch(($, e, next) => next(e))
+  // A subagent's batch is about its own window, and the hooks ignore it.
+  on('classic.PostToolBatch', async ($, e, next) => next(e.agent_id === undefined ? await withCompaction($, e, true) : e))
+    .catch(($, e, next) => next(e))
   on('classic.PreCompact', async ($, e, next) => next(await marked($, e))).catch(($, e, next) => next(e))
   on('classic.PostCompact', async ($, e, next) => next(await marked($, e))).catch(($, e, next) => next(e))
 }

@@ -30,7 +30,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from lib import budget, config, document, gitinfo, handoff, output, projects, storage  # noqa: E402
+from lib import budget, config, document, gitinfo, handoff, output, projects, storage, window  # noqa: E402
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 
@@ -461,13 +461,28 @@ def _window_line(ctx) -> str:
     if not all(isinstance(n, int) and not isinstance(n, bool) for n in numbers):
         return "  [--] context window: not measured yet (it is read when a turn ends)"
     percent, tokens, budget = numbers
+    compact_at = last.get("compact_at")
+    compacts = (f" of the way to {compact_at:,}, where Claude Code compacts"
+                if isinstance(compact_at, int) and 0 < compact_at < budget else "")
     return (f"  [ok] context window: {percent}% at the last turn -- {tokens:,} of {budget:,} "
             f"tokens ({last.get('model') or '?'}, size from {last.get('source') or '?'}); "
-            f"asks at {', '.join(f'{t}%' for t in cw['thresholds'])}")
+            f"asks at {', '.join(f'{t}%' for t in cw['thresholds'])}{compacts}")
 
 
 #: The shape `panel --json` promises the mod. Bump only on an incompatible change.
 PANEL_VERSION = 1
+
+
+def _explain_threshold(texts: dict, tier: int, last: dict, limit: str) -> None:
+    """Add to the panel's two threshold texts where Claude Code compacts, when
+    that is why the last reading met `tier`."""
+    numbers = [last.get(k) for k in ("tokens", "budget", "compact_at")]
+    if not all(isinstance(n, int) and not isinstance(n, bool) for n in numbers):
+        return
+    tokens, budget, compact_at = numbers
+    if window.Reading(True, tokens, budget=budget, compact_at=compact_at).early(tier):
+        for key in ("band_threshold", "status_threshold"):
+            texts[key] += limit.format(compact_at=f"{round(compact_at / 1000)}k")
 
 
 def _panel_target(args, root: Path, root_cfg, found):
@@ -489,15 +504,11 @@ def _panel_target(args, root: Path, root_cfg, found):
     return target
 
 
-def _panel_threshold(root: Path, session: str):
+def _panel_threshold(state: dict):
     """`({percent, tier}, announced)` once THIS session crossed a threshold,
     else `(None, None)`. `announced` is when the latest tier was announced, None
-    in a record written before that was kept. The window state lives at the
-    session's root, not at the project shown."""
-    if not session:
-        return None, None
-    state = storage.read_window(storage.Paths(root), session)
-    if not state["fired"]:
+    in a record written before that was kept."""
+    if not state["session"] or not state["fired"]:
         return None, None
     percent = state["last"].get("percent")
     if not isinstance(percent, int) or isinstance(percent, bool):
@@ -584,7 +595,12 @@ def _panel(args) -> dict:
     paths = storage.Paths(target.path, document_rel=cfg["document"])
     out["project"] = {"name": output.sanitize(target.path.name)[:output.MAX_NAME],
                       "path": str(target.path)}
-    out["threshold"], announced = _panel_threshold(root, session)
+    # The window state lives at the session's root, not at the project shown.
+    window_state = storage.read_window(storage.Paths(root), session)
+    out["threshold"], announced = _panel_threshold(window_state)
+    if out["threshold"]:
+        _explain_threshold(out["strings"], out["threshold"]["tier"], window_state["last"],
+                           strings["auto_handoff"]["limit_short"])
     ready, written = False, None
     if paths.document.is_file():
         try:

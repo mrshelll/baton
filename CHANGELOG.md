@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.6.3 — 2026-12-21
+
+### Fixed
+- **A model newer than baton was measured against the wrong window.** baton
+  looked the size up in a table of its own, and assumed 200k for a model that was
+  not there: on Opus 5.6, 160k tokens of a 1M window read as 80% and the model was
+  told to wrap up. The size now comes from Claude Code, which hands it to the
+  hooks with the active model, so a new model needs no change here. The table
+  stays only for a Claude Code that does not send it. `baton.py doctor` names the
+  new source: `size from claude-code`.
+- **baton asked after Claude Code had already compacted.** Claude Code may compact
+  a 1M model near 400k, long before 65% of its window. The mod now asks Claude Code
+  where it compacts and marks it on `Stop` and `PostToolBatch` (`baton_compact_at`),
+  and the thresholds count on the way to that point when it comes first. The
+  percentage shown is still the real one, and the notice, the band, the panel and
+  `doctor` say where the compaction is. Where Claude Code compacts close to the end
+  of the window, baton asks slightly earlier than before: at 63% of 1M, not 65%.
+
 ## 0.6.2 — 2026-11-03
 
 ### Fixed

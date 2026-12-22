@@ -250,6 +250,32 @@ class TestResolveBudget(unittest.TestCase):
     def test_then_the_model_table(self):
         self.assertEqual(self.resolve(), (1_000_000, "model"))
 
+    def test_the_size_claude_code_reports_beats_the_table(self):
+        self.assertEqual(self.resolve(reported=500_000), (500_000, "claude-code"))
+
+    def test_a_model_no_table_knows_gets_its_reported_size(self):
+        self.assertEqual(self.resolve(model="claude-future-9", reported=2_000_000),
+                         (2_000_000, "claude-code"))
+
+    def test_what_the_user_declared_beats_the_reported_size(self):
+        self.assertEqual(self.resolve(reported=1_000_000, settings_window=400_000),
+                         (400_000, "settings"))
+
+    def test_an_old_observation_does_not_overrule_the_reported_size(self):
+        # The same model id seen past 200k before 1M was switched off for it.
+        self.assertEqual(self.resolve(reported=200_000, seen=300_000),
+                         (200_000, "claude-code"))
+
+    def test_nor_what_the_user_declared_below_it(self):
+        self.assertEqual(self.resolve(reported=200_000, settings_window=150_000, seen=300_000),
+                         (150_000, "settings"))
+
+    def test_a_reported_size_that_is_not_one_is_skipped(self):
+        for junk in (None, "1000000", True, 0, -1, 1.5, 99_000_000):
+            with self.subTest(junk=junk):
+                self.assertEqual(self.resolve(model="claude-future-9", reported=junk),
+                                 (200_000, "default"))
+
     def test_an_unknown_model_starts_at_the_default(self):
         self.assertEqual(self.resolve(model="claude-future-9"),
                          (window.DEFAULT_WINDOW, "default"))
@@ -284,6 +310,42 @@ class TestReading(unittest.TestCase):
         r = window.Reading(True, tokens=650_000, model="m", budget=1_000_000, source="model")
         self.assertTrue(r.at_least(65))
         self.assertFalse(r.at_least(66))
+
+
+class TestCompactingEarly(unittest.TestCase):
+    """Claude Code may compact long before the window is full."""
+
+    def reading(self, tokens, compact_at=367_000):
+        return window.Reading(True, tokens=tokens, model="m", budget=1_000_000,
+                              source="claude-code", compact_at=compact_at)
+
+    def test_the_percentage_stays_the_real_one(self):
+        self.assertEqual(self.reading(240_000).percent, 24)
+
+    def test_thresholds_are_met_on_the_way_to_the_compaction(self):
+        self.assertFalse(self.reading(238_549).at_least(65))
+        self.assertTrue(self.reading(238_550).at_least(65))
+
+    def test_even_the_highest_threshold_comes_before_the_compaction(self):
+        self.assertTrue(self.reading(366_999).at_least(95))
+
+    def test_a_compaction_beyond_the_window_changes_nothing(self):
+        r = self.reading(650_000, compact_at=2_000_000)
+        self.assertTrue(r.at_least(65))
+        self.assertFalse(r.at_least(66))
+
+    def test_what_the_payload_says_replaces_what_was_known(self):
+        self.assertEqual(window.compacts_at({"baton_compact_at": 367_000}, 0), 367_000)
+        self.assertEqual(window.compacts_at({"baton_compact_at": 967_000}, 367_000), 967_000)
+
+    def test_zero_says_it_never_compacts(self):
+        self.assertEqual(window.compacts_at({"baton_compact_at": 0}, 367_000), 0)
+
+    def test_a_payload_without_it_or_with_garbage_keeps_what_was_known(self):
+        for entry in ({}, {"baton_compact_at": None}, {"baton_compact_at": "367000"},
+                      {"baton_compact_at": True}, {"baton_compact_at": -1}):
+            with self.subTest(entry=entry):
+                self.assertEqual(window.compacts_at(entry, 367_000), 367_000)
 
 
 class TestTierReached(unittest.TestCase):
@@ -350,6 +412,18 @@ class TestSettingsWindow(BaseCase):
             with self.subTest(bad=bad):
                 self.write(self.project / ".claude" / "settings.json", bad)
                 self.assertEqual(window.settings_window(self.project, self.home), 300_000)
+
+
+class TestReportedWindow(unittest.TestCase):
+    def test_the_payload_carries_it(self):
+        self.assertEqual(window.reported_window(
+            {"context_window": {"context_window_size": 1_000_000}}), 1_000_000)
+
+    def test_an_older_claude_code_or_another_shape_is_zero(self):
+        for entry in ({}, {"context_window": None}, {"context_window": 1_000_000},
+                      {"context_window": {}}, {"context_window": {"context_window_size": "1m"}}):
+            with self.subTest(entry=entry):
+                self.assertEqual(window.reported_window(entry), 0)
 
 
 class TestAssess(BaseCase):

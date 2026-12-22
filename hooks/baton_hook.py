@@ -424,7 +424,16 @@ def _k(tokens: int) -> str:
 def _describe(reading) -> str:
     if not reading.known:
         return "context unknown"
-    return f"context {reading.percent}% of {_k(reading.budget)} ({reading.source})"
+    compacts = f", compacts at {_k(reading.compact_at)}" if reading.compact_at else ""
+    return f"context {reading.percent}% of {_k(reading.budget)} ({reading.source}){compacts}"
+
+
+def _limit(reading, percent, strings) -> str:
+    """Why baton speaks at a percentage below its threshold: the compaction comes
+    before the window fills. Empty when the percentage explains itself."""
+    if not reading.early(percent):
+        return ""
+    return strings["limit"].format(compact_at=_k(reading.compact_at))
 
 
 def _measure(entry: dict, cfg, root, state: dict) -> tuple[window.Reading, dict]:
@@ -433,15 +442,18 @@ def _measure(entry: dict, cfg, root, state: dict) -> tuple[window.Reading, dict]
     The state lives at the session's ROOT, not at the handoff's target: it
     describes this session and its window, and a /baton load mid-session must
     not make it forget what it already asked."""
+    compact_at = window.compacts_at(entry, state["compact_at"])
     reading, marks, _ = window.assess(
         entry.get("transcript_path"), seen=state["marks"], env=os.environ,
         budget_tokens=cfg["context_window"]["budget_tokens"],
-        settings_window=window.settings_window(root))
-    state = dict(state, marks=marks)
+        settings_window=window.settings_window(root),
+        reported=window.reported_window(entry), compact_at=compact_at)
+    state = dict(state, marks=marks, compact_at=compact_at)
     if reading.known:
         state["last"] = {"percent": reading.percent, "tokens": reading.tokens,
                          "budget": reading.budget, "model": reading.model,
-                         "source": reading.source, "at": storage.now_utc()}
+                         "source": reading.source, "compact_at": compact_at,
+                         "at": storage.now_utc()}
     return reading, state
 
 
@@ -486,7 +498,7 @@ def _window_request(target: storage.Paths, label: str, cfg, reading,
 
     strings = output.load_strings(cfg["language"])["auto_handoff"]
     numbers = {"percent": reading.percent, "used": _k(reading.tokens),
-               "budget": _k(reading.budget)}
+               "budget": _k(reading.budget), "limit": _limit(reading, tier, strings)}
     action = strings["ask" if cw["confirm"] else "write"].format(**numbers)
     reason = strings["reason"].format(
         **numbers, action=action,
@@ -586,6 +598,12 @@ def _tool_batch(entry: dict) -> dict:
     if not (paths.document.is_file() or paths.window.is_file()):
         return {}
     state = storage.read_window(paths, entry.get("session_id") or "")
+    compact_at = window.compacts_at(entry, state["compact_at"])
+    if compact_at != state["compact_at"]:
+        # Kept even with nothing to say: a Stop that did not go through the mod
+        # (a Team org's built-in sends it on past) has no other way to know.
+        state["compact_at"] = compact_at
+        storage.note_compact_at(paths, state["session"], compact_at)
     if state["warned"] or state["fired"]:
         return {}
     reading, state = _measure(entry, cfg, root, state)
@@ -595,9 +613,11 @@ def _tool_batch(entry: dict) -> dict:
     storage.save_window(paths, state)
     storage.log_event(paths, event="tool-batch",
                       result=f"early warning at {reading.percent}%")
-    text = output.load_strings(cfg["language"])["auto_handoff"]["watch"]
+    strings = output.load_strings(cfg["language"])["auto_handoff"]
+    text = strings["watch"].format(percent=reading.percent,
+                                   limit=_limit(reading, cw["watch_at"], strings))
     return {"hookSpecificOutput": {"hookEventName": "PostToolBatch",
-                                   "additionalContext": text.format(percent=reading.percent)}}
+                                   "additionalContext": text}}
 
 
 HANDLERS = {

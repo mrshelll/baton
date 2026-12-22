@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
-import type { On, RenderSurface, SessionMessage } from 'claude-code'
+import type { On, RenderSurface, SessionContextBreakdown, SessionMessage } from 'claude-code'
 import { STARTUP_WAIT_MS } from './data'
 import { SAMPLE } from './testdata'
 
@@ -27,7 +27,7 @@ function world(
   on: On,
   surfaces: readonly RenderSurface[] | 'unreadable' | (() => readonly RenderSurface[]) = ['terminal'],
   stdout: (run: number) => Promise<string> = async () => SAMPLE,
-  opts: { root?: string | null } = {},
+  opts: { root?: string | null; compaction?: () => Partial<SessionContextBreakdown> | 'deny' } = {},
 ) {
   const runs: { argv: readonly string[] }[] = []
   /** What the mod set in the environment, in order. */
@@ -43,6 +43,11 @@ function world(
   on('session.cwd', () => ({ value: CWD }))
   const root = opts.root === undefined ? ROOT : opts.root
   on('session.root', () => (root === null ? { deny: 'no root here' } : { value: root }))
+  on('session.usage', () => {
+    const breakdown = opts.compaction?.()
+    if (breakdown === 'deny') return { deny: 'no usage here' }
+    return { value: { startedAt: 0, rateLimits: [], context: { window: 1_000_000, ...(breakdown && { breakdown: breakdown as SessionContextBreakdown }) } } }
+  })
   on('env.set', (_$, e) => {
     sets.push({ name: e.name, value: e.value })
     return { value: {} }
@@ -86,8 +91,68 @@ function stdinOf(on: On) {
   on('classic.Stop', (_$, e) => { seen.Stop = { ...e }; return {} })
   on('classic.PreCompact', (_$, e) => { seen.PreCompact = { ...e }; return {} })
   on('classic.PostCompact', (_$, e) => { seen.PostCompact = { ...e }; return {} })
+  on('classic.PostToolBatch', (_$, e) => { seen.PostToolBatch = { ...e }; return {} })
   return seen
 }
+
+// -- where Claude Code compacts -----------------------------------------------
+
+const AT_367K = { isAutoCompactEnabled: true, autoCompactThreshold: 367_000 }
+
+for (const surfaces of [['terminal'], ['desktop'], []] as const) {
+  test(`drawn on ${surfaces.join() || 'nothing (-p)'}, Stop and PostToolBatch tell Python where Claude Code compacts`, async ($, on) => {
+    world(on, surfaces, undefined, { compaction: () => AT_367K })
+    const seen = stdinOf(on)
+    await $.classic.PostToolBatch({ tool_calls: [], model: 'm-one' })
+    await $.classic.Stop({ stop_hook_active: false })
+    expect(seen.PostToolBatch?.baton_compact_at).toBe(367_000)
+    expect(seen.Stop?.baton_compact_at).toBe(367_000)
+  })
+}
+
+test('with auto-compaction off, Python is told zero', async ($, on) => {
+  world(on, undefined, undefined, { compaction: () => ({ isAutoCompactEnabled: false }) })
+  const seen = stdinOf(on)
+  await $.classic.Stop({ stop_hook_active: false })
+  expect(seen.Stop?.baton_compact_at).toBe(0)
+})
+
+for (const [name, compaction] of [['refused', () => 'deny'], ['without a breakdown', () => undefined]] as const) {
+  test(`a usage call ${name} leaves the figure out and the event goes through`, async ($, on) => {
+    world(on, undefined, undefined, { compaction: compaction as () => 'deny' })
+    const seen = stdinOf(on)
+    await $.classic.Stop({ stop_hook_active: false })
+    expect(seen.Stop?.hook_event_name).toBe('Stop')
+    expect(seen.Stop?.baton_mod).toBe(true)
+    expect('baton_compact_at' in (seen.Stop ?? {})).toBe(false)
+  })
+}
+
+test('a batch of tools reuses the figure for a minute; another model or a Stop asks again', async ($, on) => {
+  let asked = 0
+  const w = world(on, undefined, undefined, { compaction: () => { asked += 1; return AT_367K } })
+  stdinOf(on)
+  const batch = (model: string) => $.classic.PostToolBatch({ tool_calls: [], model })
+  await batch('m-two')
+  await batch('m-two')
+  expect(asked).toBe(1)
+  await batch('m-three')
+  expect(asked).toBe(2)
+  await w.clock.advance(60_000)
+  await batch('m-three')
+  expect(asked).toBe(3)
+  await $.classic.Stop({ stop_hook_active: false, model: 'm-three' })
+  expect(asked).toBe(4)
+})
+
+test('a subagent batch asks nothing and is left as it came', async ($, on) => {
+  let asked = 0
+  world(on, undefined, undefined, { compaction: () => { asked += 1; return AT_367K } })
+  const seen = stdinOf(on)
+  await $.classic.PostToolBatch({ tool_calls: [], model: 'm-four', agent_id: 'a1' })
+  expect(asked).toBe(0)
+  expect('baton_compact_at' in (seen.PostToolBatch ?? {})).toBe(false)
+})
 
 for (const surfaces of [['terminal'], ['terminal', 'mobile']] as const) {
   test(`drawn on ${surfaces.join(' + ')}, the four classic events reach Python marked baton_mod`, async ($, on) => {

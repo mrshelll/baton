@@ -197,7 +197,7 @@ class TestWindowState(BaseCase):
     def test_a_first_read_is_a_clean_state_for_this_session(self):
         state = storage.read_window(self.p, "s1")
         self.assertEqual(state, {"session": "s1", "marks": {}, "fired": [], "announced": {},
-                                 "warned": False, "last": {}})
+                                 "warned": False, "compact_at": 0, "last": {}})
 
     def test_the_same_session_keeps_what_it_did(self):
         state = storage.read_window(self.p, "s1")

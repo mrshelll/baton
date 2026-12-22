@@ -1,7 +1,7 @@
 """How full the session's context window is, read from the session transcript.
 
-Hooks receive no figure about the context: the payload carries `transcript_path`
-and nothing else of use. The transcript does carry it -- every answer records the
+The payload of a hook carries the size of the window (`reported_window`), not how
+much of it is used. The transcript does carry that -- every answer records the
 `usage` of its request -- and the sum of its three input fields IS the context
 that request occupied. It is the same sum the statusline paints as
 `total_input_tokens`.
@@ -54,7 +54,8 @@ MAX_LINES = 400
 MIN_CREDIBLE = 10_000
 MAX_CREDIBLE = 10_000_000
 
-#: The window assumed for a model the table does not know.
+#: The window assumed when Claude Code does not report one and the table does not
+#: know the model.
 DEFAULT_WINDOW = 200_000
 
 #: The sizes a context window really comes in. An observation is rounded up to
@@ -73,10 +74,11 @@ ENV_VARIABLES = ("CLAUDE_CODE_MAX_CONTEXT_TOKENS", "CLAUDE_CODE_AUTO_COMPACT_WIN
 INPUT_FIELDS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
 
 #: Base window per model, extracted from Claude Code 2.1.282 (`context.window`).
-#: THIS IS WHAT GOES STALE: a model released after that version is not here, and
-#: falls back to DEFAULT_WINDOW plus calibration. The frontier does not follow the
-#: family -- within Opus it moves at 4.7, within Sonnet at 5 -- which is why this is
-#: a table and not a rule.
+#: ONLY A FALLBACK, for a Claude Code that does not report the size in the payload
+#: (`reported_window`): do not add new models here, the versions that run them
+#: report it. An unknown model falls back to DEFAULT_WINDOW plus calibration. The
+#: frontier does not follow the family -- within Opus it moves at 4.7, within
+#: Sonnet at 5 -- which is why this is a table and not a rule.
 MODEL_WINDOWS = {
     "claude-opus-5-5": 1_000_000,
     "claude-opus-5": 1_000_000,
@@ -115,6 +117,8 @@ class Reading:
     model: str = ""
     budget: int = 0
     source: str = ""
+    #: The tokens at which Claude Code compacts, 0 when nobody said.
+    compact_at: int = 0
 
     @property
     def percent(self) -> int:
@@ -123,8 +127,18 @@ class Reading:
         return int(100 * self.tokens / self.budget + 0.5)
 
     def at_least(self, percent) -> bool:
-        """Exact integer comparison: the edge must not wobble on a float."""
-        return self.known and self.budget > 0 and 100 * self.tokens >= percent * self.budget
+        """True `percent` of the way to where the conversation ends: the window,
+        or the compaction when it comes first. `percent` the property is always of
+        the window, the figure the person sees.
+
+        Exact integer comparison: the edge must not wobble on a float."""
+        end = min(self.budget, self.compact_at or self.budget)
+        return self.known and end > 0 and 100 * self.tokens >= percent * end
+
+    def early(self, percent) -> bool:
+        """`percent` was reached because of the compaction alone: the figure the
+        person sees is lower, and needs the reason beside it."""
+        return self.at_least(percent) and 100 * self.tokens < percent * self.budget
 
 
 UNKNOWN = Reading(known=False)
@@ -302,18 +316,44 @@ def calibrate(seen, model: str, tokens: int):
     return marks, True
 
 
-def resolve_budget(model, *, seen=0, env=None, budget_tokens=0, settings_window=0):
-    """(budget, source). The first declared size wins, in the order below.
+def reported_window(entry) -> int:
+    """The active model's window as Claude Code puts it in the hook payload
+    (`context_window.context_window_size`; seen on 2.1.354 in Stop and
+    PostToolBatch). 0 when this version, or this event, does not carry it."""
+    block = entry.get("context_window")
+    return _size(block.get("context_window_size")) if isinstance(block, dict) else 0
 
-    Then the ratchet: an observation of N tokens is physical proof the window is
-    at least N, so a bigger observation beats any declaration. It never lowers
-    the budget, which is why no compaction bookkeeping is needed -- a compaction
-    only shrinks what is observed."""
+
+def compacts_at(entry, known: int) -> int:
+    """Where Claude Code compacts, in tokens, as baton's mod marks it on the
+    payload (`baton_compact_at`; 0 when auto-compaction is off). Only the engine
+    knows it: the point is tuned per model and account. `known`, the session's
+    last figure, stands when this payload brings none."""
+    value = entry.get("baton_compact_at")
+    if value == 0 and not isinstance(value, bool):
+        return 0
+    return _size(value) or known
+
+
+def resolve_budget(model, *, seen=0, env=None, budget_tokens=0, settings_window=0,
+                   reported=0):
+    """(budget, source). The first size wins, in the order below: what the user
+    declared, what Claude Code reports, and only then what baton would guess.
+
+    A reported size is a fact about the model answering now: with one, nothing
+    observed before corrects either it or what the user declared. Without it the
+    size goes through the ratchet: an observation of N tokens is physical proof
+    the window is at least N, so a bigger observation beats any declaration. It
+    never lowers the budget, which is why no compaction bookkeeping is needed --
+    a compaction only shrinks what is observed."""
     env = env or {}
     declared = [(_env_size(env.get(name)), "env") for name in ENV_VARIABLES]
     declared += [(_size(budget_tokens), "config"), (_size(settings_window), "settings"),
+                 (_size(reported), "claude-code"),
                  (model_window(model), "model"), (DEFAULT_WINDOW, "default")]
     size, source = next((s, src) for s, src in declared if s)
+    if _size(reported):
+        return size, source
     observed = snap_up(seen) if _size(seen) else 0
     if observed > size:
         return observed, "calibrated"
@@ -338,7 +378,8 @@ def settings_window(root, home=None) -> int:
     return 0
 
 
-def assess(transcript_path, *, seen=None, env=None, budget_tokens=0, settings_window=0):
+def assess(transcript_path, *, seen=None, env=None, budget_tokens=0, settings_window=0,
+           reported=0, compact_at=0):
     """The single entry point for the hook: (Reading, marks, marks_changed)."""
     usage = read_usage(transcript_path)
     if usage is None:
@@ -346,8 +387,8 @@ def assess(transcript_path, *, seen=None, env=None, budget_tokens=0, settings_wi
     marks, changed = calibrate(seen, usage.model, usage.tokens)
     budget, source = resolve_budget(
         usage.model, seen=marks.get(usage.model, 0), env=env,
-        budget_tokens=budget_tokens, settings_window=settings_window)
-    return Reading(True, usage.tokens, usage.model, budget, source), marks, changed
+        budget_tokens=budget_tokens, settings_window=settings_window, reported=reported)
+    return Reading(True, usage.tokens, usage.model, budget, source, compact_at), marks, changed
 
 
 def tier_reached(reading: Reading, thresholds, fired, min_tokens: int = 0):
