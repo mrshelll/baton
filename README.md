@@ -48,7 +48,7 @@ the model reads half a sentence and treats it as whole.
 ```mermaid
 flowchart LR
     subgraph w["When writing"]
-        M["The model drafts<br/>the body only"] --> V{"Fits the<br/>budget?"}
+        M["The model drafts the body only<br/>and sends it in one command"] --> V{"Fits the<br/>budget?"}
         V -- "no" --> R["Fails and names<br/>the section to cut"]
         R -.-> M
         V -- "yes" --> C["The code composes<br/>and writes it whole"]
@@ -61,6 +61,9 @@ flowchart LR
     style C fill:#e6ffe6,stroke:#0a0
 ```
 
+- **One command.** `/baton` arrives with `context` already run, the model sends
+  the body to `write` in a single call, and the turn ends by itself with the
+  receipt.
 - **Rewritten whole, never appended to.** One file, no stacked entries.
 - **A hard budget enforced by code**: 120 lines / 6,000 characters, derived
   backwards from the harness's real ceiling. If it doesn't fit, the command
@@ -313,6 +316,9 @@ It also detects that the commit is gone (rebase or squash). **It never expires**
 a project idle for two weeks doesn't invalidate its handoff, you just need to
 know it is old. And when there is nothing to say, it spends no lines.
 
+**It also names the files that are gone**: those the handoff cites that were in
+its commit and are not on disk now. A file never committed is not named.
+
 **It also says when it is repeating itself.** A handoff that was already delivered
 arrives with the count and the date of the last time. Work that has not moved is
 not news, and without that line the new session reads it as though it were. A
@@ -533,7 +539,9 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/baton.py" doctor    # why it isn't workin
 ```
 
 `context`, `write` and `load` complete the CLI, and the skill is what runs them:
-they are the steps of a `/baton`, not a second way to use it.
+they are the steps of a `/baton`, not a second way to use it. `write
+--keep-going` writes without ending the turn, for when something else comes after
+the handoff.
 
 ## What a handoff looks like
 
@@ -870,7 +878,9 @@ A hook that doesn't fire gives no error: it gives nothing. Hence four layers:
    apart from *"fired and stayed quiet because there was no document"*: identical
    from outside, opposite causes. Every turn's entry carries the context
    percentage. The one exception is the check after each batch of tools, which
-   writes only when it speaks: it runs too often to log every time.
+   writes only when it speaks: it runs too often to log every time. It also holds
+   a `write` entry per handoff, with how long it took when baton knows: that one
+   is not a hook's.
 3. **`doctor`** — checks hooks, `python3`, `git`, whether the plugin is enabled
    and whether there is recent activity. If there isn't, it lists causes by
    likelihood, starting with "you installed without restarting".
@@ -920,7 +930,8 @@ npm install mermaid jsdom && node tools/validate-mermaid.mjs README.md
 Append to the document instead of rewriting it · write sections saying "none" ·
 expire a handoff · open the new session for you · `PostToolUse` or
 `UserPromptSubmit` hooks · a `Stop` that interrupts with work in flight, or twice
-at the same threshold · block anything after a batch of tools · a second
+at the same threshold · block anything after a batch of tools, beyond ending the turn
+that has just written its handoff · a second
 implementation in bash.
 
 ## Licence

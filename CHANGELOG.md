@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.7.0 — 2026-12-26
+
+### Changed
+- **Writing a handoff takes one model call.** The skill arrives with `context`
+  already run, the body goes to `write --draft -` in the same command, and the turn
+  ends by itself showing the receipt. The calls around the text were what could go
+  without touching it: three real conversations, replayed from just before their
+  `/baton`, went from 17.7, 21.3 and 33.6 s to 9.5, 15.6 and 17.3 s, with bodies of
+  similar size.
+- **`commands/baton.md` is gone.** It only sent the model on to the skill. The skill
+  is now the only entry point, and `/baton` and `/baton:baton` work as before.
+- **baton repairs what it used to reject.** An optional section that says nothing is
+  dropped, a repeated one is joined, and `continue` whose next step cites no file is
+  written as `memory`; the receipt says so. The code can fix each of these, so the
+  model does not write the body again.
+- **The `.gitignore` line that is missing shows in the receipt.** It is there for the
+  person, and baton asks git instead of reading one file.
+
+### Added
+- **The delivery names the files that are gone.** Those the handoff cites that were
+  in its commit and are not on disk now, so the next session does not trust what it
+  says about them.
+- **Each write is logged.** Its mode, size and seconds since `context`, so how long a
+  handoff takes can be read later; the first one of a project has no time. `doctor`
+  does not take those entries for a hook that ran.
+- **`write --keep-going`**, for when something else comes after the handoff, since
+  writing one now ends the turn. The request after a compaction uses it.
+
+### Fixed
+- **A handoff trimmed on the third attempt is always `memory`.** It has lost its next
+  step.
+- **A body refused or not written is kept in `draft.md`**, so it is not typed again.
+- **A delivery is recorded once it is ready, not before.** A hook cut short would
+  leave a session on record as holding a handoff it never got.
+
 ## 0.6.4 — 2026-12-21
 
 ### Fixed

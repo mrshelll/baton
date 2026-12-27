@@ -48,7 +48,7 @@ media frase y la trata como si estuviera entera.
 ```mermaid
 flowchart LR
     subgraph esc["Al escribir"]
-        M["El modelo redacta<br/>solo el cuerpo"] --> V{"¿Cabe en<br/>el presupuesto?"}
+        M["El modelo redacta solo el cuerpo<br/>y lo envía en una orden"] --> V{"¿Cabe en<br/>el presupuesto?"}
         V -- "no" --> R["Falla y dice<br/>qué sección sobra"]
         R -.-> M
         V -- "sí" --> C["El código compone<br/>y escribe entero"]
@@ -61,6 +61,8 @@ flowchart LR
     style C fill:#e6ffe6,stroke:#0a0
 ```
 
+- **Una sola orden.** `/baton` llega con `context` ya ejecutado, el modelo envía
+  el cuerpo a `write` en una sola llamada y el turno termina solo, con el recibo.
 - **Se reescribe entero, nunca se añade.** Un fichero, sin entradas apiladas.
 - **Presupuesto duro verificado por código**: 120 líneas / 6.000 caracteres,
   derivados hacia atrás desde el techo real del harness. Si no cabe, el comando
@@ -315,6 +317,10 @@ También detecta que el commit desapareció (rebase o squash). **Nunca caduca**:
 proyecto parado dos semanas no invalida su traspaso, solo hay que saber que es
 viejo. Y si no hay nada que decir, no gasta ni una línea.
 
+**También nombra los ficheros que ya no están**: los que el traspaso cita, que
+estaban en su commit y ahora no están en el disco. Un fichero que nunca se
+commiteó no se nombra.
+
 **También avisa cuando se repite.** Un traspaso que ya se entregó viene con la
 cuenta y la fecha de la última vez. El trabajo que no ha avanzado no es novedad, y
 sin esa línea la sesión nueva lo lee como si lo fuera. Una conversación que
@@ -538,7 +544,9 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/baton.py" doctor    # por qué no funcion
 ```
 
 `context`, `write` y `load` completan la CLI, y quien los ejecuta es el skill:
-son los pasos de un `/baton`, no otra forma de usarlo.
+son los pasos de un `/baton`, no otra forma de usarlo. `write --keep-going`
+escribe sin terminar el turno, para cuando hay algo más que hacer después del
+traspaso.
 
 ## Cómo se ve un traspaso
 
@@ -882,7 +890,9 @@ Un hook que no dispara no da error: no da nada. Por eso hay cuatro capas:
    disparó»* de *«disparó y calló porque no había documento»*: idénticos desde
    fuera, con causas opuestas. La entrada de cada turno lleva el porcentaje de
    contexto. La única excepción es la comprobación tras cada lote de herramientas,
-   que solo escribe cuando habla: corre demasiado a menudo para registrarla siempre.
+   que solo escribe cuando habla: corre demasiado a menudo para registrarla siempre. También guarda una entrada
+   `write` por cada traspaso, con lo que tardó cuando baton lo sabe: esa no es de
+   un hook.
 3. **`doctor`** — comprueba hooks, `python3`, `git`, si el plugin está habilitado y
    si hay actividad reciente. Si no la hay, lista las causas por probabilidad,
    empezando por «instalaste sin reiniciar».
@@ -926,7 +936,8 @@ Añadir al final del documento en vez de reescribirlo · escribir secciones con
 «ninguno» · caducar un traspaso · abrir la sesión nueva por ti · hooks
 `PostToolUse` o `UserPromptSubmit` · un `Stop` que te interrumpa con trabajo en
 marcha, o dos veces en el mismo umbral · bloquear nada tras un lote de
-herramientas · una segunda implementación en bash.
+herramientas, salvo terminar el turno que acaba de escribir su traspaso ·
+una segunda implementación en bash.
 
 ## Licencia
 
