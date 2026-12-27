@@ -3,10 +3,11 @@ handoff ends up."""
 import json
 import os
 import shutil
+import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 
-from tests.helpers import REPO_ROOT, BaseCase
+from tests.helpers import REPO_ROOT, BaseCase, clean_env
 
 sys.path.insert(0, str(REPO_ROOT))
 from lib import document, output, projects, storage  # noqa: E402
@@ -15,9 +16,9 @@ S = output.load_strings("en")
 
 
 class Base(BaseCase):
-    def handoff(self, where, mode="memory", body="## State\nx\n"):
+    def handoff(self, where, mode="memory", body="## State\nx\n", commit="abc1234"):
         text = document.compose(body=body, mode=mode, date="2026-09-03T10:00:00-05:00",
-                                branch="main", commit="abc1234",
+                                branch="main", commit=commit,
                                 context="- branch `main`, working tree clean", strings=S)
         paths = storage.Paths(where)
         paths.document.parent.mkdir(parents=True, exist_ok=True)
@@ -28,6 +29,27 @@ class Base(BaseCase):
         d = self.project / rel
         d.mkdir(parents=True, exist_ok=True)
         return self.handoff(d, **kw)
+
+    def lose(self, rel):
+        """The handoff of `rel`, a repo of its own, cites two files it had. Both
+        have gone since, and one is at the root of the session."""
+        where = self.project / rel
+        names = ("docs/plan.md", "lib/gone.py")
+
+        def git(*args):
+            return subprocess.run(("git", "-c", "user.name=t", "-c", "user.email=t@t") + args,
+                                  cwd=where, capture_output=True, text=True, env=clean_env())
+
+        git("init", "-q")
+        for path in [where / name for name in names] + [self.project / names[0]]:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("x", encoding="utf-8")
+        git("add", *names)
+        git("commit", "-q", "-m", "work")
+        commit = git("rev-parse", "--short", "HEAD").stdout.strip()
+        self.handoff(where, commit=commit, body="## State\n`docs/plan.md` `lib/gone.py`\n")
+        for name in names:
+            (where / name).unlink()
 
     def start(self, source="startup", **extra):
         return self.run_hook("session-start",
@@ -224,11 +246,7 @@ class TestLoad(Base):
         self.assertNotIn("new commits", p.stdout)
 
     def test_it_names_the_paths_neither_the_project_nor_the_root_has(self):
-        radar = self.sub("proyectos/radar",
-                         body="## State\n`lib/a.py` `docs/plan.md` `lib/gone.py`\n")
-        for path in (radar / "lib" / "a.py", self.project / "docs" / "plan.md"):
-            path.parent.mkdir(parents=True)
-            path.write_text("x", encoding="utf-8")
+        self.lose("proyectos/radar")
         p = self.cli("load", "radar")
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("Cited paths that no longer exist: lib/gone.py.", p.stdout)
@@ -589,9 +607,7 @@ class TestClearAfterCompaction(Base):
     def test_the_kept_project_s_paths_are_looked_for_at_the_root_too(self):
         self.load()
         self.compaction()
-        self.handoff(self.project / "alfa", body="## State\n`docs/plan.md` `lib/gone.py`\n")
-        (self.project / "docs").mkdir()
-        (self.project / "docs" / "plan.md").write_text("x", encoding="utf-8")
+        self.lose("alfa")
         self.assertIn("Cited paths that no longer exist: lib/gone.py.", self.context(self.clear()))
 
     # -- the chain ---------------------------------------------------------------

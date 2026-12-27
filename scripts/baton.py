@@ -399,7 +399,8 @@ def cmd_load(args) -> int:
         ctx.paths, document.fingerprint(text, ctx.strings["context_section"]))
 
     body = document.extract_body(text, ctx.strings["context_section"]) or text
-    missing = gitinfo.missing_notice(ctx.target.path, body, ctx.strings, ctx.root)
+    missing = gitinfo.missing_notice(ctx.target.path, body, fields.get("commit", ""),
+                                     ctx.strings, ctx.root)
     print(output.wrap(
         body=body, mode=document.read_mode(text), written=fields.get("date", "?"),
         source=ctx.target.rel, freshness_notice="\n".join(filter(None, (notice, missing))),

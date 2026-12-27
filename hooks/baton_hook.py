@@ -175,7 +175,8 @@ def _deliver(paths: storage.Paths, source_label: str, strings: dict, source: str
 
     body = document.extract_body(text, strings["context_section"]) or text
     # Apart from `notice`: a path that is gone does not make the handoff stale.
-    missing = "" if held else gitinfo.missing_notice(paths.root, body, strings, session_root)
+    missing = "" if held else gitinfo.missing_notice(
+        paths.root, body, fields.get("commit", ""), strings, session_root)
     context = output.wrap(
         body=body, mode=mode, written=fields.get("date", "?"), source=source_label,
         freshness_notice="\n".join(filter(None, (notice, missing))),

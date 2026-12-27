@@ -123,8 +123,7 @@ class TestNamesAFile(unittest.TestCase):
 
 
 class TestCitedPaths(unittest.TestCase):
-    """What the delivery looks for on disk: a wrong hit is a false alarm there,
-    so only what is plainly a path counts."""
+    """What the delivery looks for in the project: only what is plainly a path."""
 
     def test_cited_paths(self):
         body = ("`src/pay.ts:214` `lib/a.py` `lib/a.py:3-9` `~/x/y.md` "

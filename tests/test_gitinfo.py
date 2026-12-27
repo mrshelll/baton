@@ -203,108 +203,155 @@ class TestFreshness(BaseCase):
 
 
 class TestMissingPaths(BaseCase):
+    """Only what the project had when the handoff was written, and has no more:
+    a notice that is often wrong is one the model learns to ignore."""
+
+    def setUp(self):
+        super().setUp()
+        self.init_git()
+        self.add("hooks/mod/band.tsx", "lib/a.py", "lib/b.py")
+        self.commit = self.save()
+
     def add(self, *names):
         for name in names:
             path = self.project / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("x", encoding="utf-8")
+            path.write_text(name, encoding="utf-8")
 
-    def missing(self, *cited):
-        return gitinfo.missing_paths(self.project, list(cited))
-
-    def test_missing_paths(self):
-        self.init_git()
-        self.add("hooks/mod/band.tsx")   # untracked: it counts all the same
-        cited = ("hooks/mod/band.tsx", "mod/band.tsx", "mod/gone.tsx", "od/band.tsx")
-        self.assertEqual(self.missing(*cited), ["mod/gone.tsx", "od/band.tsx"])
+    def save(self):
         self.git("add", "-A")
-        self.assertEqual(self.missing(*cited), ["mod/gone.tsx", "od/band.tsx"])
+        self.git("commit", "-q", "-m", "work")
+        return gitinfo.snapshot(self.project).commit
 
-    def test_without_git_only_the_disk_counts(self):
-        self.add("hooks/mod/band.tsx")
-        self.assertEqual(self.missing("hooks/mod/band.tsx", "mod/band.tsx"), ["mod/band.tsx"])
-        self.init_git()
-        with NoGit():
-            self.assertEqual(self.missing("hooks/mod/band.tsx", "mod/band.tsx"), ["mod/band.tsx"])
+    def missing(self, *cited, root=None, commit=None, session_root=None):
+        return gitinfo.missing_paths(root or self.project, list(cited),
+                                     self.commit if commit is None else commit, session_root)
 
-    def test_a_deleted_file_git_still_lists_is_missing(self):
-        self.init_git()
-        self.add("lib/gone.py")
+    def test_a_path_the_project_had_and_lost(self):
+        cited = ("hooks/mod/band.tsx", "mod/band.tsx", "./mod/band.tsx", "lib/a.py")
+        self.assertEqual(self.missing(*cited), [])
+        (self.project / "hooks" / "mod" / "band.tsx").unlink()
+        for state, step in (("unstaged", lambda: None),
+                            ("staged", lambda: self.git("add", "-A")),
+                            ("committed", self.save)):
+            step()
+            with self.subTest(state=state):
+                self.assertEqual(self.missing(*cited), list(cited[:3]))
+
+    def test_a_file_moved_to_another_folder_is_named(self):
+        self.git("mv", "lib", "src")
+        self.assertEqual(self.missing("lib/a.py"), ["lib/a.py"])
+        self.save()
+        self.assertEqual(self.missing("lib/a.py", "src/a.py"), ["lib/a.py"])
+
+    def test_what_the_project_never_had_is_silent(self):
+        (self.project / "lib" / "a.py").unlink()
+        self.assertEqual(self.missing("hooks/views/frame.tsx", "vercel/next.js", "ib/a.py",
+                                      "~/lib/a.py", "/lib/a.py", "../lib/a.py"), [])
+
+    def test_a_file_never_committed_is_silent(self):
+        self.add("lib/new.py")
         self.git("add", "-A")
-        (self.project / "lib" / "gone.py").unlink()
-        self.assertEqual(self.missing("lib/gone.py"), ["lib/gone.py"])
+        (self.project / "lib" / "new.py").unlink()
+        self.assertEqual(self.missing("lib/new.py"), [])
 
-    def test_an_accented_name_is_found_by_its_suffix(self):
-        self.init_git()
+    def test_one_of_the_files_it_may_mean_is_enough(self):
+        self.add("web/mod/band.tsx")
+        commit = self.save()
+        (self.project / "hooks" / "mod" / "band.tsx").unlink()
+        self.assertEqual(self.missing("mod/band.tsx", "hooks/mod/band.tsx", commit=commit),
+                         ["hooks/mod/band.tsx"])
+
+    def test_a_sub_project_of_a_bigger_repo(self):
+        # The tree is the whole repo's, and so are the names in it.
+        self.add("app/lib/c.py", "app/lib/d.py", "docs/plan.md")
+        commit = self.save()
+        cited = ("lib/c.py", "app/lib/c.py", "docs/plan.md", "lib/d.py", "mod/band.tsx")
+        app = self.project / "app"
+        self.assertEqual(self.missing(*cited, root=app, commit=commit), [])
+        (app / "lib" / "c.py").unlink()
+        (self.project / "docs" / "plan.md").unlink()
+        self.assertEqual(self.missing(*cited, root=app, commit=commit), list(cited[:3]))
+
+    def test_a_path_under_the_session_s_root_is_not_missing(self):
+        workspace = self.project.parent
+        (self.project / "lib" / "a.py").unlink()
+        (self.project / "lib" / "b.py").unlink()
+        (workspace / "lib").mkdir()
+        (workspace / "lib" / "a.py").write_text("x", encoding="utf-8")
+        self.assertEqual(self.missing("lib/a.py", "lib/b.py", session_root=workspace),
+                         ["lib/b.py"])
+
+    def test_an_accented_name(self):
         self.add("docs/guía/año.md")
-        self.assertEqual(self.missing("guía/año.md", "./guía/año.md"), [])
+        commit = self.save()
+        (self.project / "docs" / "guía" / "año.md").unlink()
+        self.assertEqual(self.missing("guía/año.md", commit=commit), ["guía/año.md"])
 
-    def test_git_is_not_asked_when_nothing_is_missing(self):
-        self.add("lib/a.py")
+    def test_a_commit_nobody_can_reach_is_silent(self):
+        (self.project / "lib" / "a.py").unlink()
+        self.assertEqual(self.missing("lib/a.py"), ["lib/a.py"])
+        self.assertEqual(self.missing("lib/a.py", commit="0" * 7), [])
+
+    def test_only_a_hash_reaches_git(self):
+        # The document travels with the repo: its commit is anybody's text.
+        (self.project / "lib" / "a.py").unlink()
         with mock.patch.object(gitinfo, "_git", side_effect=AssertionError("asked")):
+            for commit in ("", "no-git", "no-commits", "HEAD", "main", "--name-only",
+                           self.commit + "\n", self.commit + "^", None):
+                with self.subTest(commit=commit):
+                    self.assertEqual(gitinfo.missing_paths(
+                        self.project, ["lib/a.py"], commit), [])
+
+    def test_git_is_not_asked_when_no_relative_path_is_missing(self):
+        workspace = self.project.parent
+        (workspace / "notes.d").mkdir()
+        (workspace / "notes.d" / "x.md").write_text("x", encoding="utf-8")
+        with mock.patch.object(gitinfo, "_git", side_effect=AssertionError("asked")):
+            self.assertEqual(self.missing("lib/a.py", "notes.d/x.md", "~/gone/x.md",
+                                          "/gone/x.md", session_root=workspace), [])
+
+    def test_without_git_it_is_silent(self):
+        (self.project / "lib" / "a.py").unlink()
+        with NoGit():
             self.assertEqual(self.missing("lib/a.py"), [])
+        shutil.rmtree(self.project / ".git")
+        self.assertEqual(self.missing("lib/a.py"), [])
 
-    def test_a_git_that_hangs_leaves_only_the_disk(self):
-        self.init_git()
-        self.add("hooks/mod/band.tsx")
-        with mock.patch.object(gitinfo.subprocess, "run",
-                               side_effect=subprocess.TimeoutExpired("git", 3)):
-            self.assertEqual(self.missing("mod/band.tsx"), ["mod/band.tsx"])
+    def test_a_folder_that_cannot_be_read_proves_nothing(self):
+        lib = self.project / "lib"
+        lib.chmod(0)
+        self.addCleanup(lib.chmod, 0o755)
+        self.assertEqual(self.missing("lib/a.py"), [])
 
-    def test_the_home_folder_and_absolute_paths(self):
-        self.add("notes/a.md")
-        with mock.patch.dict(os.environ, {"HOME": str(self.project)}):
-            self.assertEqual(self.missing("~/notes/a.md", "~/notes/b.md",
-                                          f"{self.project}/notes/a.md", "/no-such-dir/b.md"),
-                             ["~/notes/b.md", "/no-such-dir/b.md"])
-
-    def test_what_cannot_be_looked_up_is_not_reported(self):
-        self.add("lib/here.py")
-        self.assertEqual(self.missing("~no-such-user-baton/a.md", "lib/" + "a" * 300 + ".py",
-                                      "lib/\0.py"), [])
-
-    def notice(self, body, *more):
-        return gitinfo.missing_notice(self.project, body, S, *more)
-
-    def test_the_notice_names_five_at_most(self):
-        self.add("lib/here.py")
-        self.assertEqual(self.notice("## State\n`lib/here.py` lib/loose.py\n"), "")
-        notice = self.notice(" ".join(f"`lib/gone{i}.py`" for i in range(8)))
-        self.assertIn("lib/gone0.py, lib/gone1.py", notice)
-        self.assertIn("lib/gone4.py", notice)
-        self.assertNotIn("lib/gone5.py", notice)
-
-    def test_a_path_from_the_session_s_root_is_not_missing(self):
-        self.add("docs/plan.md", "app/lib/a.py")
-        notice = gitinfo.missing_notice(
-            self.project / "app", "`docs/plan.md` `lib/a.py` `lib/gone.py`", S, self.project)
-        self.assertIn("lib/gone.py", notice)
-        self.assertNotIn("plan.md", notice)
-        self.assertNotIn("lib/a.py", notice)
-
-    def test_the_paths_of_the_other_root_do_not_use_up_the_five(self):
-        self.add(*(f"docs/p{i}.md" for i in range(6)))
-        body = " ".join([f"`docs/p{i}.md`" for i in range(6)] + ["`lib/gone.py`"])
-        (self.project / "app").mkdir()
-        self.assertIn("lib/gone.py",
-                      gitinfo.missing_notice(self.project / "app", body, S, self.project))
-
-    def test_two_roots_share_one_git_timeout(self):
+    def test_a_git_that_hangs_is_silent_within_one_timeout(self):
         # A SessionStart is cut at 10 s, and git has already been asked a lot.
-        (self.project / "app").mkdir()
-        given = []
+        (self.project / "lib" / "a.py").unlink()
+        real, clock, given = subprocess.run, [100.0], []
 
-        def slow(cmd, timeout, **_):
+        def slow(cmd, timeout, **kw):
             given.append(timeout)
-            clock[0] += timeout
-            raise subprocess.TimeoutExpired(cmd, timeout)
+            clock[0] += min(timeout, 2)
+            if timeout <= 2:
+                raise subprocess.TimeoutExpired(cmd, timeout)
+            return real(cmd, timeout=timeout, **kw)
 
-        clock = [100.0]
         with mock.patch.object(gitinfo.subprocess, "run", slow), \
                 mock.patch.object(gitinfo.time, "monotonic", lambda: clock[0]):
-            notice = gitinfo.missing_notice(self.project / "app", "`lib/gone.py`", S, self.project)
-        self.assertIn("lib/gone.py", notice)
-        self.assertLessEqual(sum(given), gitinfo.TIMEOUT)
+            self.assertEqual(self.missing("lib/a.py"), [])
+        self.assertEqual(given, [gitinfo.TIMEOUT, gitinfo.TIMEOUT - 2])
+
+    def test_the_notice_names_five_at_most(self):
+        names = [f"lib/gone{i}.py" for i in range(8)]
+        self.add(*names)
+        commit = self.save()
+        body = "lib/loose.py " + " ".join(f"`{name}:3`" for name in names)
+        self.assertEqual(gitinfo.missing_notice(self.project, body, commit, S), "")
+        for name in names:
+            (self.project / name).unlink()
+        notice = gitinfo.missing_notice(self.project, body, commit, S)
+        self.assertIn(": " + ", ".join(names[:5]) + ".", notice)
+        self.assertNotIn(names[5], notice)
 
 
 if __name__ == "__main__":

@@ -129,35 +129,39 @@ class TestFreshnessOnInjection(Base):
 class TestMissingPathsOnInjection(Base):
     NOTICE = "Cited paths that no longer exist"
 
-    def today(self, body):
-        import datetime
-        now = datetime.datetime.now().astimezone().replace(microsecond=0).isoformat()
-        self.write_handoff(date=now, branch="no-git", commit="no-git", body=body)
+    def lose(self, body="## State\n`lib/here.py` and `lib/gone.py:12`\n", **fields):
+        """A handoff written with both files in place; one has gone since."""
+        from lib import gitinfo
+        self.init_git()
+        (self.project / "lib").mkdir()
+        for name in ("here.py", "gone.py"):
+            (self.project / "lib" / name).write_text(name, encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "work")
+        self.write_handoff(**dict({"date": gitinfo.now_iso(), "body": body,
+                                   "commit": gitinfo.snapshot(self.project).commit}, **fields))
+        (self.project / "lib" / "gone.py").unlink()
 
     def test_the_delivery_names_the_missing_paths(self):
-        (self.project / "lib").mkdir()
-        (self.project / "lib" / "here.py").write_text("x", encoding="utf-8")
-        self.today("## State\n`lib/here.py` and `lib/gone.py:12`\n")
+        self.lose()
         _, out, _ = self.start()
-        notice = next(l for l in self.context(out).split("\n") if self.NOTICE in l)
-        self.assertIn("lib/gone.py", notice)
-        self.assertNotIn("lib/here.py", notice)
-        self.assertLess(self.context(out).index(self.NOTICE),
-                        self.context(out).index(S["document_open"]))
+        context = self.context(out)
+        self.assertIn(self.NOTICE + ": lib/gone.py.", context)
+        self.assertLess(context.index(self.NOTICE), context.index(S["document_open"]))
         self.assertNotIn(S["receipt"]["stale"], out["systemMessage"])
 
     def test_it_goes_along_with_the_freshness_notice(self):
-        self.write_handoff(date="2020-01-01T00:00:00Z", body="## State\n`lib/gone.py`\n")
+        self.lose(date="2020-01-01T00:00:00Z")
         text = self.context(self.start()[1])
         self.assertIn("Freshness notice", text)
         self.assertIn(self.NOTICE, text)
 
     def test_nothing_missing_spends_no_lines(self):
-        self.today("## State\n`lib/`, `/clear` and lib/loose.py\n")
+        self.lose(body="## State\n`lib/here.py`, `views/frame.tsx`, `/clear`, lib/gone.py\n")
         self.assertNotIn(self.NOTICE, self.context(self.start()[1]))
 
     def test_a_compaction_checks_too(self):
-        self.today("## State\n`lib/gone.py`\n")
+        self.lose()
         self.assertIn(self.NOTICE, self.context(self.start(source="compact")[1]))
 
     def test_a_handoff_already_held_is_not_checked(self):
@@ -171,7 +175,7 @@ class TestMissingPathsOnInjection(Base):
             "baton_hook_held", REPO_ROOT / "hooks" / "baton_hook.py")
         hook = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(hook)
-        self.today("## State\n`lib/gone.py`\n")
+        self.lose()
         self.start()
         stdin = io.StringIO(json.dumps(self.payload("SessionStart", source="resume")))
         captured = io.StringIO()

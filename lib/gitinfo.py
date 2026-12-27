@@ -8,8 +8,8 @@ Three uses:
 2. **Freshness**: when injecting, compare the document against the repo as it is
    now and flag what changed. Flag, never expire: a project idle for two weeks
    does not invalidate its handoff.
-3. **Missing paths**: when injecting, name the files the document cites and the
-   project no longer has.
+3. **Missing paths**: when injecting, name the files the document cites that
+   the project had when it was written and no longer has.
 
 Module rule: no function raises and no function stalls. Every git call has a
 timeout, and if git is missing or hangs we degrade to "no-git".
@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import os
 import posixpath
+import re
 import shutil
 import subprocess
 import time
@@ -250,50 +251,65 @@ def freshness(root, document_date, document_branch, document_commit, strings) ->
     return Freshness(True, days, document_branch or "", s.branch, new, changed, lost, strings)
 
 
+#: The document travels with the repo: only a hash of it goes to git.
+_RE_COMMIT = re.compile(r"[0-9a-fA-F]{4,64}")
+
+
 def _on_disk(root, path: str) -> bool:
     """False only when `path` is known not to be there: a folder that cannot be
-    read, a name the disk cannot hold or a `~` nobody can expand proves nothing."""
+    read, or a name the disk cannot hold, proves nothing."""
     try:
-        os.stat(Path(root) / Path(path).expanduser())
+        os.stat(Path(root) / path)
     except (FileNotFoundError, NotADirectoryError):
         return False
-    except (OSError, ValueError, RuntimeError):
+    except (OSError, ValueError):
         return True
     return True
 
 
-def missing_paths(root, cited: list[str], timeout: float = TIMEOUT) -> list[str]:
-    """Those of `cited` that are neither on disk under `root` nor the end of the
-    path of one of its files: people write `mod/band.tsx` for
-    `hooks/mod/band.tsx`. Without git, or if it fails, only the disk counts.
-    Never raises."""
-    gone = [path for path in cited if not _on_disk(root, path)]
+def missing_paths(root, cited: list[str], commit: str, session_root=None) -> list[str]:
+    """Those of `cited` that `commit`, the handoff's, had and are gone now.
+
+    A path may be the end of the real one: people write `mod/band.tsx` for
+    `hooks/mod/band.tsx`. One that is on disk under `root` or `session_root` is
+    not missing, and one the commit does not know is not reported: it may belong
+    to another repo, or not be a path at all. Without git, or without that
+    commit, there is nothing to say. Never raises.
+
+    Its git calls share one timeout, because a SessionStart that takes too long
+    delivers nothing.
+    """
+    if not _RE_COMMIT.fullmatch(commit or ""):
+        return []
+    gone = [path for path in cited if not path.startswith(("/", "~"))
+            and not any(_on_disk(folder, path) for folder in (root, session_root or root))]
     if not gone:
         return []
-    listing = _git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard",
-                   timeout=timeout) or ""
-    names = {posixpath.basename(path) for path in gone}
-    files = [f for f in listing.split("\0") if posixpath.basename(f) in names]
-
-    def known(path: str) -> bool:
-        end = "/" + posixpath.normpath(path).lstrip("/")
-        # The index keeps a deleted file until the deletion is staged.
-        return any(("/" + f).endswith(end) and _on_disk(root, f) for f in files)
-
-    return [path for path in gone if not known(path)]
-
-
-def missing_notice(root, body: str, strings, session_root=None) -> str:
-    """The line that names the paths `body` cites and nobody can find, or "".
-
-    A sub-project's handoff also cites paths from the folder the session works
-    in: with `session_root`, a path has to be missing from both. The two share
-    one git timeout, because a SessionStart that takes too long delivers nothing.
-    """
-    missing = document.cited_paths(body)
     deadline = time.monotonic() + TIMEOUT
-    for folder in dict.fromkeys((root, session_root or root)):
-        missing = missing_paths(folder, missing, max(deadline - time.monotonic(), 0))
+    tree = _git(root, "ls-tree", "-r", "-z", "--name-only", "--full-tree", commit) or ""
+    names = {posixpath.basename(path) for path in gone}
+    files = ["/" + f for f in tree.split("\0") if posixpath.basename(f) in names]
+    if not files:
+        return []
+    # From `root` up to the top of the repo, which is where the tree starts.
+    up = _git(root, "rev-parse", "--show-cdup", timeout=max(deadline - time.monotonic(), 0))
+    if up is None:
+        return []
+    top = Path(root) / up.strip()
+
+    def lost(path: str) -> bool:
+        end = "/" + posixpath.normpath(path)
+        meant = [f[1:] for f in files if f.endswith(end)]
+        return bool(meant) and not any(_on_disk(top, f) for f in meant)
+
+    return [path for path in gone if lost(path)]
+
+
+def missing_notice(root, body: str, commit: str, strings, session_root=None) -> str:
+    """The line that names the paths `body` cites and the project has lost since
+    `commit`, or "". A sub-project's handoff also cites paths from the folder the
+    session works in: that is `session_root`."""
+    missing = missing_paths(root, document.cited_paths(body), commit, session_root)
     if not missing:
         return ""
     return strings["freshness"]["missing_paths"].format(

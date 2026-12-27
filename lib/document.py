@@ -235,8 +235,8 @@ def cited_paths(body: str) -> list[str]:
     """The paths `body` cites in backticks, once each, in order and without
     their line numbers.
 
-    Stricter than `names_a_file`, because here a false hit is a false alarm:
-    a path has a slash, and a name with an extension after the last one.
+    Stricter than `names_a_file`: a path has a slash, and a name with an
+    extension after the last one.
     """
     paths = {}
     for quoted in _RE_QUOTED.findall(body):
