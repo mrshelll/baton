@@ -598,11 +598,10 @@ def _stop(entry: dict, paths: storage.Paths, cfg, root, found) -> tuple[dict, st
                 "compaction summary is in your context, so bring the handoff up to date "
                 "from it and from what happened since.\n\n"
                 + (f"This session's active project is `{label}`; the handoff goes there, and "
-                   "the commands below already target it.\n\n" if label else "")
-                + "Write the handoff now following the `baton` skill: ask for the context with "
-                "`baton.py context`, draft ONLY the body into the draft file, and write it "
-                "with `baton.py write --mode <memory|continue>`. Distil the summary, do not "
-                "copy it: there is a budget and it is enforced.\n\n"
+                   "baton's commands already target it.\n\n" if label else "")
+                + "Write the handoff now: load the `baton` skill and follow it, passing "
+                "`--keep-going` to `write` so that the turn does not end there. Distil the "
+                "summary, do not copy it: there is a budget and it is enforced.\n\n"
                 "When you are done, resume what you were doing or keep waiting for the user, "
                 "whichever applies. baton will not ask again for this compaction."
             ),

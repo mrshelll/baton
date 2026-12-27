@@ -94,7 +94,18 @@ class TestTheRequest(Base):
         self.configure(confirm=False)
         _, out, _ = self.stop(66)
         self.assertNotIn("Do NOT write anything yet", out["reason"])
-        self.assertIn("baton.py write", out["reason"])
+        self.assertIn("load the `baton` skill", out["reason"])
+        self.assertNotIn("--keep-going", out["reason"], "written, the turn is over")
+
+    def test_no_request_repeats_the_skill_s_steps(self):
+        # The skill arrives with the context in it: steps told here as well would
+        # be followed twice, or followed instead of the skill's.
+        for language in ("en", "es"):
+            strings = output.load_strings(language)["auto_handoff"]
+            for key in ("ask", "write"):
+                with self.subTest(language=language, key=key):
+                    self.assertIn("`baton`", strings[key])
+                    self.assertNotIn("baton.py", strings[key])
 
     def test_the_same_threshold_is_not_asked_twice(self):
         self.configure(cooldown=0)
@@ -328,6 +339,13 @@ class TestWithTheCompaction(Base):
         self.assertEqual(self.state()["fired"], [])
         _, out, _ = self.stop(70)
         self.assertIn("70%", out["reason"])
+
+    def test_the_compaction_s_request_lets_the_work_go_on(self):
+        self.compact()
+        reason = self.stop(20)[1]["reason"]
+        self.assertIn("load the `baton` skill", reason)
+        self.assertIn("--keep-going", reason)
+        self.assertNotIn("baton.py", reason)
 
     def test_a_window_request_leaves_the_compaction_cycle_working(self):
         self.configure(cooldown=0)

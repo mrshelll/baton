@@ -1,66 +1,29 @@
 ---
 name: baton
 description: Use when the user wants to hand context off to a new Claude Code session - "write the handoff", "/baton", "I'm running out of context", "let's start a fresh session", "save where we are", "wrap this up, we continue tomorrow". Writes a size-capped handoff document that the next session receives automatically.
+argument-hint: "[optional note]"
 user-invocable: true
-allowed-tools: Bash, Read, Write, Glob, Grep
+allowed-tools: Bash, Read, Edit, Glob, Grep
 ---
 
 # Writing the handoff
 
-You draft **the body only**. The code composes the final file: frontmatter, date,
-branch, commit and git context. Do not write any of that.
+You write **the body only**, in one Bash command. The code adds the frontmatter, date, branch, commit
+and changed files.
 
-## 0. Which project
+Note from the user, if any (what to capture, which mode; never flags): $ARGUMENTS
 
-**`/baton` takes no arguments.** Anything the user types after it is a note, not
-a flag: the mode is your decision (step 2) and the target is baton's, resolved
-from disk. In almost every session there is nothing to do here — run `context`
-and carry on.
+## 1. Read the context
 
-The exception is a root that holds several projects. Then the commands resolve
-the target in this order, without you doing anything:
+!`python3 "${CLAUDE_PLUGIN_ROOT}/scripts/baton.py" context --inject`
 
-1. the project you loaded with `baton.py load <name>` this session,
-2. the project the session is standing in.
-
-If neither settles it, the command **stops and tells you so**. Only then: ask the
-user in ONE short line which project this handoff belongs to, and repeat the
-command with `--project <name>` yourself. A folder name is enough, `.` means the
-root, and a folder with no handoff yet is accepted — that is how a project gets
-its first one.
-
-Pass the same `--project` value to `context` and to `write`. Writing the draft
-creates `.baton/`, which is a root marker, so the root may move between the two
-commands; the value keeps meaning the same folder, but only if you do not change
-it halfway.
-
-There is one case where the command does not stop but tells you: a root with no
-handoff and no project yet — a client folder, a factory — while this session's
-work was in one of its subfolders. `context` says so and resolves to the
-root, because from disk this is indistinguishable from an ordinary repo on
-its first `/baton`. You are not: if the work belonged to a subfolder, ask the
-user in ONE line — that folder, or the root — and pass `--project <folder>` or
-`.`. In an ordinary repo nothing was in a subfolder and there is nothing to ask.
-
-Two rules about these questions. The conversation tells you whether there is a
-question to ask; it never tells you where to write. Never work the answer out
-from which files the session touched — in a session that touched two projects,
-guessing wrong overwrites a good handoff. And never ask the user to type the
-flag: they answer in words, you pass the flag.
-
-## 1. Ask for the context
-
-```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/baton.py" context
-```
-
-It tells you where to write the draft, what the budget is and which sections are
-valid — in the configured language. Read it before drafting.
+That is the budget and the section names. If baton's output is not there, run
+`python3 "${CLAUDE_PLUGIN_ROOT}/scripts/baton.py" context`. If it tells you to ask the user where this
+handoff goes, read "Which project" first.
 
 ## 2. Pick the mode
 
-If the user's note asks for a mode, that is their decision: use it and skip to
-step 3.
+If the user's note asks for a mode, that is their decision: use it.
 
 Choose `continue` **only** if you can answer yes to all three:
 
@@ -70,17 +33,14 @@ Choose `continue` **only** if you can answer yes to all three:
 
 If any answer is no, or if you are unsure: `memory`. No exceptions.
 
-`memory` is not the consolation prize, it is right almost always: the work
-finished, it was an exploration with no open task, or the user said "stop here".
-Over-choosing `continue` is the failure that makes the next session start on its
-own and touch work nobody asked for.
+`memory` is not the consolation prize, it is right almost always: the work finished, it was an
+exploration with no open task, or the user said "stop here". Over-choosing `continue` makes the next
+session start on its own and touch work nobody asked for.
 
-## 3. Draft the body
+## 3. Decide what goes in
 
-Use `Write` at the draft path from step 1. **The body only**, starting directly at
-the required section.
-
-Sections, in this order. Only the first is required:
+Sections, in this order. The table names them in English: write each heading exactly as the context
+printed it. Only the first is required; leave out any that does not apply.
 
 | Section | What goes in | What does not |
 |---|---|---|
@@ -90,67 +50,72 @@ Sections, in this order. Only the first is required:
 | `Next step` | One imperative sentence with file and line | A list of options |
 | `Traps` | What cost you time and would cost it again | The obvious parts of the language |
 
-Use the section names exactly as `context` printed them: they follow the
-configured language.
+**If the session ended waiting on the user, write the questions themselves**, in the words you put
+them, not the problem behind them. The answer comes back keyed to how you asked: reworded, "yes, but
+only if it is current" no longer says which one it answers. Number them if there are several. This is
+the one case where quoting yourself is worth the lines.
 
-**Hard rule: if a section does not apply, do not write it.** No "Blockers: none",
-no "N/A", no "—". The validator rejects them, and empty sections are exactly where
-these documents put on weight.
-
-**If the session ended waiting on the user, write the questions themselves.** Not
-the problem behind them — the question, in the words you put it. The answer comes
-back keyed to how you asked: reconstruct the question from the problem and you
-will re-ask it differently, and then "yes, but only if it is current" no longer
-says which one it answers. Number them if there are several, so an answer can
-name one. This is the one case where quoting yourself is worth the lines.
-
-**The first lines of these sections are what the person actually sees.** When the
-next session starts, baton prints the top of `Blockers` — or of `Next step`, or
-of `State`, whichever the document has — on the terminal, before anyone types
-anything. It is the only part of the handoff a human reads without asking for it.
-So put the thing that needs a decision on the first line of its section, not
-after three lines of preamble.
+**The first lines are what the person sees.** When the next session starts, baton prints the top of
+`Blockers`, or of `Next step`, or of `State`, whichever the document has. Put the thing that needs a
+decision on the first line of its section, no preamble.
 
 What earns the budget:
 
-- **The why behind decisions.** The *what* is already in the code and in git; the
-  *why* is nowhere and is what dies when the session closes.
-- **Concrete paths and lines**, not descriptions ("`src/pay.ts:214`", not "the
-  payments module").
-- **What you cannot deduce by reading the repo.** If 30 seconds of reading the
-  code recovers it, leave it out.
-
-Do not repeat the branch, the commit or the changed files: the code adds those.
+- **The why behind decisions.** The *what* is in the code and in git; the *why* is nowhere and dies
+  when the session closes.
+- **Concrete paths and lines**, not descriptions ("`src/pay.ts:214`", not "the payments module").
+- **What you cannot deduce by reading the repo.** If 30 seconds of reading the code recovers it, leave
+  it out.
 
 ## 4. Write it
 
+One Bash call in the foreground and no other tool:
+
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/baton.py" write --mode <memory|continue>
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/baton.py" write --mode <memory|continue> --draft - <<'BATON_DRAFT'
+## <section name from the context>
+<its content>
+BATON_DRAFT
 ```
+
+Backticks and `$` stay literal. No pipe, no redirection, nothing chained: baton ends the turn when it
+sees the receipt in the output.
+
+Add `--keep-going` only if the user asked for something afterwards, or baton's request says so.
 
 By exit code:
 
-- **0** — written. Report the path, the mode and the lines used. **Stop there**:
-  do not open a new session and do not carry on working.
-- **1 — does not fit.** Trim and repeat. If it rejects you twice, on the third
-  attempt **do not rewrite shorter: delete a whole section**. Shortening sentences
-  does not save 27 lines; deleting `Traps` does. Rewrite the **whole** draft with
-  `Write`, never `Edit`.
-- **2 — wrong structure.** Fix what the error says (missing required section,
-  invented section, filler, `continue` without a next step). This is not a size
-  problem: do not trim.
-- **3 — environment.** Stop and tell the user. Do not retry.
+- **0, written.** baton shows the receipt: add nothing. With `--keep-going`, go on with what was
+  asked. If the turn goes on without it, one line at most and stop.
+- **1, does not fit.** Trim and send the whole body again with the same command. After two rejections
+  **do not rewrite shorter: delete a whole section**. Shortening sentences does not save 27 lines;
+  deleting `Traps` does.
+- **2, wrong structure.** `Read` the saved draft, fix what the error says with `Edit`, and repeat
+  `write` without `--draft -` or the heredoc. Do not trim.
+- **3, environment.** Stop and tell the user; do not retry. The body is safe if the message says so.
 
-## When the hook asks you
+## Which project
 
-baton asks at the end of a turn for one of two reasons, and the request says
-which.
+baton finds the target on disk: the project loaded this session with `baton.py load <name>`, else the
+one the session stands in. Two cases need the user, in ONE short line, before you write:
 
-- **After a compaction.** The compaction summary is in your context: it is your
-  best material. Do the same as always and respect the budget — **do not copy
-  the summary, distil it**.
-- **Because the context window is filling up.** There is no summary: the
-  material is the conversation itself, still whole, which is better. If the
-  request says to ask first, ask in **one** line and write nothing until the user
-  answers. If a handoff was already written earlier in this session, rewrite it
-  whole: it has aged.
+- **Neither settles it**: baton stops and says what to ask.
+- **A root with no handoff and no project yet**: baton takes the root, which on disk looks like an
+  ordinary repo on its first `/baton`. If this session's work belonged to a subfolder, ask: that
+  folder, or the root? In an ordinary repo there is nothing to ask.
+
+Then pass the answer yourself: `context --project <name>` first, for its budget and sections, and the
+same value to every `write`. A folder name is enough, `.` is the root, and a folder with no handoff
+yet is accepted: that is how it gets its first.
+
+The conversation tells you whether there is a question, never where to write. Do not work the answer
+out from which files the session touched: guessing wrong overwrites a good handoff. Never ask the
+user to type the flag.
+
+## When baton asks you
+
+- **After a compaction.** The summary in your context is your best material: **distil it, do not copy
+  it**. Pass `--keep-going`.
+- **Because the context window is filling up.** The material is the conversation itself, still whole.
+  If told to ask first, ask in **one** line and write nothing until the user answers. A handoff
+  already written in this session has aged: rewrite it whole.

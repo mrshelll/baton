@@ -19,6 +19,8 @@ wrong remedy.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -117,7 +119,34 @@ def _gitignore_covers(root: Path) -> bool:
     return any(l.strip().rstrip("/") == ".baton/local" for l in text.split("\n"))
 
 
+def _print_encodable(text: str) -> None:
+    """Print whatever the terminal can take of `text`: a character it cannot
+    encode (cp1252), or a stdout that started closed (None), is no failure."""
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    print(text.encode(encoding, "replace").decode(encoding))
+
+
 def cmd_context(args) -> int:
+    """`context`, and with `--inject` the same as part of the skill's own text.
+
+    Claude Code runs that one while it loads the skill, and any exit code but 0
+    aborts the whole load: whatever goes wrong is said on stdout, where the model
+    reads it, and the exit is always 0."""
+    if not args.inject:
+        return _context(args)
+    said = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
+            _context(args)
+    except Exception as exc:  # noqa: BLE001 - a broken context is no reason to lose the skill
+        detail = " ".join(str(exc).split())
+        said.write(f"baton: the context could not be prepared ({type(exc).__name__}: {detail}). "
+                   "Stop and tell the user.\n")
+    _print_encodable(said.getvalue().rstrip("\n"))
+    return OK
+
+
+def _context(args) -> int:
     """What the model needs BEFORE drafting. Short on purpose.
 
     If this command were long it would eat, in context, exactly what baton is
@@ -341,10 +370,7 @@ def cmd_write(args) -> int:
                       result=f"written: {mode}, {m.lines} lines, {m.characters} characters",
                       **({} if seconds is None else {"seconds": seconds}))
 
-    # Already written: an arrow the terminal cannot encode (cp1252), or a
-    # stdout that started closed (None), must not turn this exit into a failure.
-    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
-    print("\n".join(receipt).encode(encoding, "replace").decode(encoding))
+    _print_encodable("\n".join(receipt))  # already written: printing it must not fail
     return OK
 
 
@@ -758,7 +784,9 @@ def main(argv=None) -> int:
         sp.set_defaults(func=func)
         return sp
 
-    with_cwd("context", "what the model needs before drafting", cmd_context)
+    context = with_cwd("context", "what the model needs before drafting", cmd_context)
+    context.add_argument("--inject", action="store_true",
+                         help="for the skill's own text: always exit 0, problems on stdout")
     write = with_cwd("write", "validate the draft and write the handoff", cmd_write)
     # No `choices`: cmd_write validates the mode so it can explain the
     # difference between the two instead of emitting an argparse error.

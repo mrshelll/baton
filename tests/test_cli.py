@@ -43,6 +43,73 @@ class TestContext(Base):
         self.assertEqual(self.cli("context").returncode, OK)
 
 
+class TestContextInjected(Base):
+    """`context --inject` runs while the skill loads, where any other exit code
+    than 0 aborts the whole skill."""
+
+    def project_in(self, name):
+        document = self.project / name / ".baton" / "HANDOFF.md"
+        document.parent.mkdir(parents=True)
+        document.write_text("---\nbaton: 1\nmode: memory\n---\n## State\nx\n", encoding="utf-8")
+
+    def configure(self, text):
+        (self.project / ".claude").mkdir(exist_ok=True)
+        (self.project / ".claude" / "baton.json").write_text(text, encoding="utf-8")
+
+    def test_it_says_what_context_says(self):
+        self.init_git()
+        plain, injected = self.cli("context"), self.cli("context", "--inject")
+        self.assertEqual((injected.returncode, injected.stderr), (OK, ""))
+        self.assertEqual(injected.stdout, plain.stdout)
+
+    def test_inject_never_fails(self):
+        self.project_in("radar")
+        self.project_in("facturación")
+        self.assertEqual(self.cli("context").returncode, ENVIRONMENT)
+        p = self.cli("context", "--inject")
+        self.assertEqual((p.returncode, p.stderr), (OK, ""))
+        for expected in ("Ask the USER in ONE line", "  radar  (radar)", "  facturación  "):
+            self.assertEqual(p.stdout.count(expected), 1, p.stdout)
+
+    def test_a_corrupt_config_does_not_fail_it(self):
+        self.configure("{not json")
+        p = self.cli("context", "--inject")
+        self.assertEqual((p.returncode, p.stderr), (OK, ""))
+        self.assertIn("valid sections:", p.stdout)
+
+    def run_in_process(self, stdout, snapshot=None):
+        """In process, printing to `stdout`; `snapshot` stands in for git's."""
+        import importlib.util
+        from unittest import mock
+        spec = importlib.util.spec_from_file_location(
+            "baton_cli_inject", REPO_ROOT / "scripts" / "baton.py")
+        cli = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = cli   # its dataclass looks itself up there
+        self.addCleanup(sys.modules.pop, spec.name, None)
+        spec.loader.exec_module(cli)
+        with mock.patch.object(cli.gitinfo, "snapshot", snapshot or cli.gitinfo.snapshot), \
+                mock.patch.dict(os.environ, clean_env(), clear=True), \
+                mock.patch.object(sys, "stdout", stdout):
+            return cli.main(["context", "--inject", "--cwd", str(self.project)])
+
+    def test_a_crash_is_one_line(self):
+        import io
+        from unittest import mock
+        out = io.StringIO()
+        code = self.run_in_process(out, snapshot=mock.Mock(side_effect=RuntimeError("two\nlines")))
+        self.assertEqual(code, OK)
+        self.assertEqual(len(out.getvalue().splitlines()), 1, out.getvalue())
+        self.assertIn("RuntimeError: two lines", out.getvalue())
+
+    def test_a_terminal_that_cannot_encode_it_does_not_fail_it(self):
+        import io
+        out = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
+        self.configure('{"language": "es"}')
+        self.assertEqual(self.run_in_process(out), OK)
+        out.flush()
+        self.assertIn(b"valid sections: Estado", out.buffer.getvalue())
+
+
 class TestWrite(Base):
     def test_happy_path(self):
         self.init_git()
@@ -63,7 +130,9 @@ class TestWrite(Base):
         self.assertEqual(document.read_mode(self.handoff()), "continue")
 
     def test_no_draft_is_a_structure_error(self):
-        self.assertEqual(self.cli("write", "--mode", "memory").returncode, INVALID)
+        p = self.cli("write", "--mode", "memory")
+        self.assertEqual(p.returncode, INVALID)
+        self.assertIn("--draft -", p.stderr)
 
     def test_a_draft_without_state_is_a_structure_error(self):
         self.draft("## Traps\nwatch out for X\n")
