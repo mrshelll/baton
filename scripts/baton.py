@@ -319,16 +319,26 @@ def cmd_write(args) -> int:
     storage.withdraw_request(storage.Paths(ctx.root), session)
 
     m = budget.measure(final)
-    print(strings["cli"]["written"].format(path=paths.document))
-    print(strings["cli"]["stats"].format(
-        mode=mode, lines=m.lines, max_lines=cfg["limits"]["lines"],
-        chars=m.characters, max_chars=cfg["limits"]["characters"], tokens=m.tokens))
+    receipt = [strings["cli"]["written"].format(path=paths.document),
+               strings["cli"]["stats"].format(
+                   mode=mode, lines=m.lines, max_lines=cfg["limits"]["lines"],
+                   chars=m.characters, max_chars=cfg["limits"]["characters"], tokens=m.tokens)]
     if mode != args.mode:
-        line = strings["cli"][downgraded].format(label=strings["sections"]["next"])
-        # Already written: an arrow the terminal cannot encode (cp1252), or a
-        # stdout that started closed (None), must not turn this exit into a failure.
-        encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
-        print(line.encode(encoding, "replace").decode(encoding))
+        receipt.append(strings["cli"][downgraded].format(label=strings["sections"]["next"]))
+
+    # The session's root as the hook will find it from here, asked again: the
+    # first handoff of the repo the shell stands in has just made it a root.
+    marks = storage.Paths(_session_root(args))
+    if args.keep_going:
+        storage.take_close(marks, session)  # an earlier write of this batch left one
+    else:
+        storage.mark_close(marks, session,
+                           "\n".join(receipt + [strings["auto_handoff"]["ready"]]))
+
+    # Already written: an arrow the terminal cannot encode (cp1252), or a
+    # stdout that started closed (None), must not turn this exit into a failure.
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    print("\n".join(receipt).encode(encoding, "replace").decode(encoding))
     return OK
 
 
@@ -748,6 +758,8 @@ def main(argv=None) -> int:
     write.add_argument("--draft", default=None,
                        help="draft path, or - to read it from stdin "
                             "(defaults to .baton/local/draft.md)")
+    write.add_argument("--keep-going", action="store_true",
+                       help="the turn goes on after the write instead of ending there")
     show = with_cwd("show", "the current handoff and what injecting it costs", cmd_show)
     show.add_argument("--full", action="store_true", help="also print the whole document")
     load = with_cwd("load", "deliver a project's handoff and make it active", cmd_load,

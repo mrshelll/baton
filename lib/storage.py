@@ -138,6 +138,7 @@ class Paths:
         self.pending = self.local / "pending.json"
         self.window = self.local / "window.json"
         self.compact_request = self.local / "compact-request.json"
+        self.close_turn = self.local / "close-turn.json"
         self.log = self.local / "log.jsonl"
         self.lock = self.local / ".lock"
         self.mod_seen = self.local / "mod-seen"
@@ -553,6 +554,65 @@ def note_request(paths: Paths) -> None:
     data = read_json(paths.pending)
     data["last_request"] = now_utc()
     write_json(paths.pending, data)
+
+
+#: How long the mark of a written handoff may end a turn. The hook that takes it
+#: runs right after the write; an older one was left by a turn that ended some
+#: other way, and would cut the next one.
+CLOSE_TURN_SECONDS = 60
+
+
+def mark_close(paths: Paths, session_id: str, text: str) -> None:
+    """`session_id` just wrote its handoff: ask the hook that runs after this
+    batch of tools to show `text` and end the turn. Without an id nobody could
+    tell whose turn it is, so nothing is marked.
+
+    Atomic, because another session's hook may be reading: half a mark reads as
+    garbage and is removed. Never raises: without the mark the turn goes on."""
+    if not session_id:
+        return
+    tmp = paths.close_turn.with_name(f".{paths.close_turn.name}.tmp-{os.getpid()}")
+    try:
+        paths.ensure_local()
+        tmp.write_text(json.dumps({"session": session_id, "text": text, "ts": now_utc()}),
+                       encoding="utf-8")
+        os.replace(tmp, paths.close_turn)
+    except OSError:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def take_close(paths: Paths, session_id: str) -> str:
+    """The text of the mark `session_id` left, which is removed; "" when there is
+    none to act on.
+
+    Another session's stays while it is fresh: its own hook is about to take it.
+    A stale or corrupt one goes whoever asks. The text comes back only once the
+    mark is gone: losing one receipt is better than ending two turns. Never raises.
+    """
+    try:
+        raw = paths.close_turn.read_bytes()
+    except FileNotFoundError:
+        return ""   # after nearly every batch: one failed open and nothing else
+    except OSError:
+        raw = b""
+    try:
+        data = json.loads(raw)
+        owner, text, when = data["session"], data["text"], from_utc(data["ts"])
+        age = (datetime.now(timezone.utc) - when).total_seconds()
+        usable = (isinstance(owner, str) and owner != "" and isinstance(text, str)
+                  and text != "" and 0 <= age < CLOSE_TURN_SECONDS)
+    except Exception:  # noqa: BLE001 - any garbage is no mark
+        owner, text, usable = "", "", False
+    if usable and owner != session_id:
+        return ""
+    try:
+        paths.close_turn.unlink()
+    except OSError:
+        return ""
+    return text if usable else ""
 
 
 #: How long a compaction note says "this session is ready to start over".

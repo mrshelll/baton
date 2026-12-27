@@ -6,7 +6,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from tests.helpers import REPO_ROOT, BaseCase
+from tests.helpers import REPO_ROOT, BaseCase, clean_env
 
 sys.path.insert(0, str(REPO_ROOT))
 from lib import document, output, projects, storage  # noqa: E402
@@ -126,7 +126,6 @@ class TestStop(Base):
         draft = storage.Paths(where).draft
         draft.parent.mkdir(parents=True, exist_ok=True)
         draft.write_text("## State\nwritten by hand\n", encoding="utf-8")
-        from tests.helpers import clean_env
         p = subprocess.run([sys.executable, str(REPO_ROOT / "scripts" / "baton.py"),
                             "write", "--mode", "memory", *args],
                            capture_output=True, text=True, cwd=str(self.project), timeout=60,
@@ -828,6 +827,157 @@ class TestCompactRequest(BaseCase):
                 self.assertIsNone(storage.read_compact_request(p, "s1"))
                 storage.note_compact_request(p, "s3")
                 self.assertIsNotNone(storage.read_compact_request(p, "s3"))
+
+
+class TestAWrittenHandoffEndsTheTurn(Base):
+    """`write` marks its session, and the hook that runs after the batch shows
+    the receipt and ends the turn. Real CLI, real hook."""
+
+    BODY = "## State\nwritten by hand\n"
+
+    def setUp(self):
+        super().setUp()
+        self.enable()
+        self.mark = storage.Paths(self.project).close_turn
+
+    def write(self, *args, session="s1", body=BODY, cwd=None, env=None, code=0):
+        environment = dict(clean_env(), **(env or {}))
+        if session:
+            environment["BATON_SESSION_ID"] = session
+        p = subprocess.run([sys.executable, str(REPO_ROOT / "scripts" / "baton.py"),
+                            "write", "--mode", "memory", "--draft", "-", *args],
+                           input=body, capture_output=True, text=True, env=environment,
+                           cwd=str(cwd or self.project), timeout=60)
+        self.assertEqual(p.returncode, code, p.stderr)
+        return p
+
+    def batch(self, session="s1", env=None, **extra):
+        rc, out, err = self.run_hook("tool-batch", self.payload(
+            "PostToolBatch", session_id=session, tool_calls=[], **extra), env=env)
+        self.assertEqual(rc, 0, err)
+        return out or {}   # the hook says {} by printing nothing
+
+    def configure(self, **data):
+        (self.project / ".claude").mkdir(exist_ok=True)
+        (self.project / ".claude" / "baton.json").write_text(json.dumps(data), encoding="utf-8")
+
+    def nested_repo(self, name="app vault"):
+        nested = self.project / name
+        (nested / ".git").mkdir(parents=True)
+        return nested
+
+    def test_a_written_handoff_ends_the_turn(self):
+        receipt = self.write().stdout
+        out = self.batch()
+        self.assertIs(out["continue"], False)
+        self.assertIn(str(storage.Paths(self.project).document), out["stopReason"])
+        self.assertIn("/clear", out["stopReason"])
+        ready = output.load_strings("en")["auto_handoff"]["ready"]
+        self.assertEqual(out["stopReason"], receipt + ready, "the receipt, then what to do")
+        self.assertNotIn(ready, receipt, "what `write` prints does not change")
+        self.assertEqual(self.batch(), {}, "one write, one turn")
+
+    def test_the_reason_a_mode_was_downgraded_is_shown(self):
+        self.write("--mode", "continue")
+        self.assertIn("continue → memory", self.batch()["stopReason"])
+
+    def test_the_receipt_speaks_the_project_s_language(self):
+        self.configure(language="es")
+        self.write(body="## Estado\nescrito a mano\n")
+        self.assertIn("traspaso escrito en", self.batch()["stopReason"])
+
+    def test_another_session_is_not_cut(self):
+        self.write()
+        self.assertNotIn("continue", self.batch("s2"))
+        self.assertIs(self.batch("s1")["continue"], False)
+
+    def test_a_subagents_write_does_not_cut_the_session(self):
+        self.write()
+        self.assertEqual(self.batch(agent_id="agent-1"), {})
+        self.assertFalse(self.mark.exists())
+        self.assertNotIn("continue", self.batch())
+
+    def test_another_session_s_subagent_leaves_the_mark(self):
+        self.write()
+        self.batch("s2", agent_id="agent-1")
+        self.assertIs(self.batch("s1")["continue"], False)
+
+    def test_keep_going_does_not_end_the_turn(self):
+        self.write("--keep-going")
+        self.assertFalse(self.mark.exists())
+        self.assertNotIn("continue", self.batch())
+
+    def test_keep_going_answers_for_an_earlier_write_of_the_same_batch(self):
+        self.write()
+        self.write("--keep-going")
+        self.assertNotIn("continue", self.batch())
+
+    def test_without_a_session_id_nothing_is_marked(self):
+        self.write(session="")
+        self.assertFalse(self.mark.exists())
+        self.assertNotIn("continue", self.batch())
+        self.assertNotIn("continue", self.batch(""))
+
+    def test_a_rejected_draft_does_not_end_the_turn(self):
+        self.write(body="## Traps\nno state here\n", code=2)
+        self.write(body="## State\n" + "filler line\n" * 200, code=1)
+        self.assertNotIn("continue", self.batch())
+
+    def test_it_ends_the_turn_with_the_window_trigger_off(self):
+        self.configure(context_window={"enabled": False})
+        self.write()
+        self.assertIs(self.batch()["continue"], False)
+
+    def test_the_early_warning_does_not_come_with_it(self):
+        transcript = str(self.transcript([self.identity("claude-sonnet-4-6"),
+                                          self.answer(124_000, model="claude-sonnet-4-6")]))
+        self.write()
+        self.assertEqual(set(self.batch(transcript_path=transcript)), {"continue", "stopReason"})
+        self.assertIn("hookSpecificOutput", self.batch(transcript_path=transcript),
+                      "it was not used up either")
+
+    def test_a_sub_project_handoff_ends_the_turn(self):
+        (self.project / "sub").mkdir()
+        self.write("--project", "sub")
+        self.assertTrue(self.mark.exists(), "at the session's root, where the hook looks")
+        self.assertIn(str(self.project / "sub"), self.batch()["stopReason"])
+
+    def test_a_shell_that_went_into_a_subfolder_ends_it_too(self):
+        # The CLI knows the session's folder by one variable and the hook by another.
+        nested = self.nested_repo()
+        self.write(cwd=nested, env={"BATON_PROJECT_DIR": str(self.project)})
+        self.assertTrue(self.mark.exists())
+        for cwd in (nested, self.project):
+            with self.subTest(cwd=cwd):
+                self.write(cwd=nested, env={"BATON_PROJECT_DIR": str(self.project)})
+                out = self.batch(cwd=str(cwd), env={"CLAUDE_PROJECT_DIR": str(self.project)})
+                self.assertIs(out.get("continue"), False)
+
+    def test_the_first_handoff_of_the_repo_the_shell_stands_in_ends_it_too(self):
+        # Writing it makes that repo the root the hook finds from there.
+        nested = self.nested_repo()
+        self.write("--project", nested.name, cwd=nested,
+                   env={"BATON_PROJECT_DIR": str(self.project)})
+        out = self.batch(cwd=str(nested), env={"CLAUDE_PROJECT_DIR": str(self.project)})
+        self.assertIs(out.get("continue"), False)
+        self.assertFalse(self.mark.exists(), "nothing left to cut a later turn")
+
+    def test_a_mark_that_cannot_be_left_does_not_fail_the_write(self):
+        self.mark.mkdir(parents=True)
+        self.write()
+        self.assertNotIn("continue", self.batch())
+
+    def test_what_reaches_the_terminal_is_clean(self):
+        storage.mark_close(storage.Paths(self.project), "s1", "one\x1b[31m\u202e\n  two")
+        self.assertEqual(self.batch()["stopReason"], "one[31m\n  two")
+
+    def test_the_log_says_who_ended_the_turn(self):
+        self.write()
+        self.batch()
+        log = storage.Paths(self.project).log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual([json.loads(l)["result"] for l in log
+                          if json.loads(l)["event"] == "tool-batch"],
+                         ["turn ended: handoff written"])
 
 
 if __name__ == "__main__":

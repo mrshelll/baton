@@ -6,6 +6,7 @@ import sys
 import textwrap
 import time
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -313,6 +314,89 @@ class TestSharedCooldown(BaseCase):
         storage.note_request(self.p)
         self.assertFalse(storage.has_pending(self.p, 30))
         self.assertTrue(storage.has_pending(self.p, 0))
+
+
+class TestCloseTurn(BaseCase):
+    """The mark `write` leaves so the next batch ends the turn. Whose it is
+    matters more than anything: taken by another, it cuts work short."""
+
+    def setUp(self):
+        super().setUp()
+        self.p = storage.Paths(self.project)
+
+    def aged(self, seconds, session="s1"):
+        when = datetime.now(timezone.utc) - timedelta(seconds=seconds)
+        self.plant(json.dumps({"session": session, "text": "receipt",
+                               "ts": when.strftime("%Y-%m-%dT%H:%M:%SZ")}))
+
+    def plant(self, raw):
+        self.p.ensure_local()
+        self.p.close_turn.write_text(raw, encoding="utf-8")
+
+    def test_it_is_taken_once_with_its_text(self):
+        storage.mark_close(self.p, "s1", "líne 1\n  line → 2")
+        self.assertEqual(self.p.close_turn, self.p.local / "close-turn.json")
+        self.assertEqual(storage.take_close(self.p, "s1"), "líne 1\n  line → 2")
+        self.assertFalse(self.p.close_turn.exists())
+        self.assertEqual(storage.take_close(self.p, "s1"), "")
+
+    def test_a_stale_mark_is_ignored(self):
+        for asker in ("s1", "s2", ""):
+            with self.subTest(asker=asker):
+                self.aged(61)
+                self.assertEqual(storage.take_close(self.p, asker), "")
+                self.assertFalse(self.p.close_turn.exists(), "nobody can use it any more")
+
+    def test_a_mark_from_the_future_is_stale_too(self):
+        # A clock set back would otherwise keep it alive for as long as it moved.
+        self.aged(-3600)
+        self.assertEqual(storage.take_close(self.p, "s1"), "")
+        self.assertFalse(self.p.close_turn.exists())
+
+    def test_another_session_s_fresh_mark_is_left_alone(self):
+        self.aged(30)
+        for asker in ("s2", "", None, 7, ["s1"]):
+            with self.subTest(asker=asker):
+                self.assertEqual(storage.take_close(self.p, asker), "")
+        self.assertEqual(storage.take_close(self.p, "s1"), "receipt")
+
+    def test_a_corrupt_mark_reads_as_none_and_goes(self):
+        now = storage.now_utc()
+        for raw in ("", "{broken", "[]", "null", "[" * 100_000, "{}",
+                    json.dumps({"session": "s1", "text": "x"}),
+                    json.dumps({"session": "s1", "text": "x", "ts": 5}),
+                    json.dumps({"session": "s1", "text": ["x"], "ts": now}),
+                    json.dumps({"session": "s1", "text": "", "ts": now}),
+                    json.dumps({"session": None, "text": "x", "ts": now}),
+                    json.dumps({"session": "", "text": "x", "ts": now})):
+            with self.subTest(raw=raw[:60]):
+                self.plant(raw)
+                self.assertEqual(storage.take_close(self.p, "s1"), "")
+                self.assertFalse(self.p.close_turn.exists())
+        self.p.close_turn.write_bytes(b"\xff\xfe\x00")
+        self.assertEqual(storage.take_close(self.p, "s1"), "")
+        self.assertFalse(self.p.close_turn.exists())
+
+    def test_a_mark_that_cannot_be_removed_does_not_close(self):
+        # It would close the next turn as well, and the one after.
+        storage.mark_close(self.p, "s1", "receipt")
+        with mock.patch.object(Path, "unlink", side_effect=PermissionError("no")):
+            self.assertEqual(storage.take_close(self.p, "s1"), "")
+
+    def test_without_a_session_nothing_is_marked(self):
+        storage.mark_close(self.p, "", "receipt")
+        self.assertFalse(self.p.baton.exists())
+
+    def test_marking_never_raises(self):
+        self.p.baton.write_text("a file where the folder goes", encoding="utf-8")
+        storage.mark_close(self.p, "s1", "receipt")
+        self.assertEqual(storage.take_close(self.p, "s1"), "")
+
+    def test_a_failed_mark_leaves_nothing_behind(self):
+        self.p.ensure_local()
+        with mock.patch("os.replace", side_effect=OSError("no")):
+            storage.mark_close(self.p, "s1", "receipt")
+        self.assertEqual(list(self.p.local.iterdir()), [])
 
 
 if __name__ == "__main__":

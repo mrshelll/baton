@@ -608,18 +608,29 @@ def _stop(entry: dict, paths: storage.Paths, cfg, root, found) -> tuple[dict, st
 
 
 def _tool_batch(entry: dict) -> dict:
-    """Tell the model, once per session, to wrap up instead of starting anew.
+    """End the turn that just wrote its handoff; else tell the model, once per
+    session, to wrap up instead of starting anew.
 
     It runs after EVERY batch of tools, so it has its own lean path: no project
     discovery and no log line unless it speaks -- one line per batch would push
-    everything worth reading out of a 200-line log. It never blocks and never
-    asks for the handoff: that is the Stop's job, at the end of the turn. What
-    it adds is the case a Stop cannot see: one long turn that crosses the mark
+    everything worth reading out of a 200-line log. It never asks for the
+    handoff: that is the Stop's job, at the end of the turn. What the warning
+    adds is the case a Stop cannot see: one long turn that crosses the mark
     without ending.
+
+    The turn ends only on the mark `baton.py write` left for this very session,
+    whatever the config says about the context window. A subagent's batch throws
+    that mark away instead: the handoff was its work, and the session's own turn
+    is still waiting for the result.
     """
+    root = storage.session_root(entry.get("cwd") or os.getcwd())
+    local = storage.Paths(root)
+    receipt = output.sanitize(storage.take_close(local, entry.get("session_id") or ""))
     if entry.get("agent_id"):
         return {}
-    root = storage.session_root(entry.get("cwd") or os.getcwd())
+    if receipt:
+        storage.log_event(local, event="tool-batch", result="turn ended: handoff written")
+        return {"continue": False, "stopReason": receipt}
     cfg = config.load(root)
     cw = cfg["context_window"]
     if not (cw["enabled"] and cw["watch_at"]):
