@@ -241,6 +241,7 @@ def _minimal_escape(parsed, strings, cfg, assemble, attempts):
     says so, which is the opposite of leaving a half sentence looking whole.
 
     `assemble` has to be the `memory` one: there is no next step left here.
+    Returns `(document, notice)`: the receipt's line with what was lost.
     """
     slug = strings["required_section"]
     canonical, content = parsed.sections[slug]
@@ -249,7 +250,16 @@ def _minimal_escape(parsed, strings, cfg, assemble, attempts):
     room_chars = max(cfg["limits"]["characters"] - fixed, 200)
     room_lines = max(cfg["limits"]["lines"] - len(assemble("## x\n").split("\n")) - 2, 3)
     trimmed, _ = budget.trim_to_lines(content, room_chars, room_lines)
-    return assemble(f"## {canonical}\n{trimmed.rstrip()}\n\n{marker}\n")
+    trimmed = trimmed.rstrip()
+    # A single line that does not fit leaves none: the count is what tells.
+    notice = strings["cli"]["trimmed"].format(
+        label=canonical, kept=len(trimmed.split("\n")) if trimmed else 0,
+        total=len(content.split("\n")))
+    dropped = [parsed.sections[s][0] for s in strings["sections"]
+               if s in parsed.sections and s != slug]
+    if dropped:
+        notice += strings["cli"]["trimmed_dropped"].format(names=", ".join(dropped))
+    return assemble(f"## {canonical}\n{trimmed}\n\n{marker}\n"), notice
 
 
 def _read_stdin() -> str:
@@ -304,7 +314,7 @@ def cmd_write(args) -> int:
 
     built = handoff.build(raw, args.mode, root, cfg, strings)
     final, parsed, verdict, mode = built.final, built.parsed, built.verdict, built.mode
-    downgraded = "downgraded"
+    trimmed = ""
     if not parsed.valid:
         print(strings["cli"]["invalid_draft"], file=sys.stderr)
         for e in parsed.errors:
@@ -327,10 +337,9 @@ def cmd_write(args) -> int:
             if from_stdin:
                 _keep_draft(paths, raw, strings["cli"]["draft_copy"])
             return OVER_BUDGET
-        if mode != document.SAFE_MODE:
-            mode, downgraded = document.SAFE_MODE, "downgraded_trimmed"
+        mode = document.SAFE_MODE
         assemble = handoff.assembler(mode, root, strings)
-        final = _minimal_escape(parsed, strings, cfg, assemble, attempt)
+        final, trimmed = _minimal_escape(parsed, strings, cfg, assemble, attempt)
 
     try:
         storage.write_document(paths, final, history_max=cfg["history_max"])
@@ -351,16 +360,20 @@ def cmd_write(args) -> int:
                strings["cli"]["stats"].format(
                    mode=mode, lines=m.lines, max_lines=cfg["limits"]["lines"],
                    chars=m.characters, max_chars=cfg["limits"]["characters"], tokens=m.tokens)]
-    if mode != args.mode:
-        receipt.append(strings["cli"][downgraded].format(label=strings["sections"]["next"]))
+    if trimmed:
+        receipt.append(trimmed)  # explains the mode too: the next step is gone
+    elif mode != args.mode:
+        receipt.append(strings["cli"]["downgraded"].format(label=strings["sections"]["next"]))
     if gitinfo.ignores(root, paths.log) is False:
         receipt.append(strings["cli"]["gitignore"].format(path=root / ".gitignore"))
 
     # The session's root as the hook will find it from here, asked again: the
     # first handoff of the repo the shell stands in has just made it a root.
     marks = storage.Paths(_session_root(args))
-    if args.keep_going:
-        storage.take_close(marks, session)  # an earlier write of this batch left one
+    if args.keep_going or trimmed:
+        # The turn goes on, after a trim so that the model tells the person what
+        # was left out. An earlier write of this batch may have left a mark.
+        storage.take_close(marks, session)
     else:
         storage.mark_close(marks, session,
                            "\n".join(receipt + [strings["auto_handoff"]["ready"]]))

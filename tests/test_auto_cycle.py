@@ -891,6 +891,20 @@ class TestAWrittenHandoffEndsTheTurn(Base):
         self.write("--mode", "continue")
         self.assertIn("continue → memory", self.batch()["stopReason"])
 
+    def test_a_trimmed_handoff_leaves_the_turn_open(self):
+        # The model has to tell the person what was left out.
+        fat = "## State\n" + "a fairly long filler line\n" * 200 + "## Traps\nX\n"
+        for args in ((), ("--keep-going",), ("--mode", "continue")):
+            with self.subTest(args=args):
+                self.write()   # the mark of an earlier write must not end it either
+                self.assertTrue(self.mark.exists())
+                for code in (1, 1, 0):
+                    self.write(*args, body=fat, code=code)
+                self.assertIn("Left out: Traps", self.shown)
+                self.assertNotIn("/clear", self.shown)
+                self.assertFalse(self.mark.exists())
+                self.assertEqual(self.batch(), {})
+
     def test_the_missing_gitignore_line_is_shown_too(self):
         self.init_git()
         self.git("config", "core.excludesFile", os.devnull)

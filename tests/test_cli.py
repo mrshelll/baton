@@ -195,10 +195,12 @@ class TestWrite(Base):
         from lib import document, storage
         fat = "## State\n" + "a fairly long filler line\n" * 200
         env = dict(clean_env(), BATON_SESSION_ID="s1")
-        for mode, tail, said in (
-                ("continue", "## Next step\ndo Y in a.py:1\n", '"Next step" did not fit'),
-                ("continue", "## Next step\nask Miguel\n", '"Next step" names no file'),
-                ("memory", "## Next step\ndo Y in a.py:1\n", None)):
+        for mode, tail, dropped in (
+                ("continue", "## Next step\ndo Y in a.py:1\n", "Left out: Next step"),
+                ("continue", "## Next step\nask Miguel\n", "Left out: Next step"),
+                ("memory", "## Traps\nX\n## Decisions and why\na — b\n",
+                 "Left out: Decisions and why, Traps"),
+                ("memory", "", None)):
             with self.subTest(mode=mode, tail=tail):
                 for _ in range(3):
                     self.draft(fat + tail)
@@ -214,9 +216,30 @@ class TestWrite(Base):
                     storage.Paths(self.project), document.fingerprint(doc), "s1", "memory"))
                 receipt = p.stdout.splitlines()
                 self.assertIn("mode memory", receipt[1])
-                self.assertEqual(len(receipt), 3 if said else 2, p.stdout)
-                if said:
-                    self.assertIn(said, receipt[2])
+                self.assertEqual(len(receipt), 3, p.stdout)
+                self.assertRegex(receipt[2], r'only "State" was kept \(\d+ of 200 lines\)')
+                kept = int(receipt[2].split("(")[1].split()[0])
+                self.assertEqual(doc.count("a fairly long filler line"), kept)
+                if dropped:
+                    self.assertTrue(receipt[2].endswith(dropped), receipt[2])
+                else:
+                    self.assertNotIn("Left out", receipt[2])
+
+    def test_a_trim_that_leaves_nothing_says_so(self):
+        # Whole lines only: one that does not fit takes all of State with it.
+        for _ in range(3):
+            self.draft("## State\n" + "word " * 2000 + "\n")
+            p = self.cli("write", "--mode", "memory")
+        self.assertEqual(p.returncode, OK, p.stderr)
+        self.assertIn("(0 of 1 lines)", p.stdout)
+
+    def test_a_trim_is_told_in_the_project_s_language(self):
+        (self.project / ".claude").mkdir()
+        (self.project / ".claude" / "baton.json").write_text('{"language": "es"}', encoding="utf-8")
+        for _ in range(3):
+            self.draft("## Estado\n" + "x\n" * 300 + "## Trampas\nX\n")
+            p = self.cli("write", "--mode", "memory")
+        self.assertRegex(p.stdout, r"solo queda «Estado» \(\d+ de 300 líneas\)\. Fuera: Trampas\n")
 
     def test_the_downgrade_survives_a_terminal_without_the_arrow(self):
         self.draft("## State\nx\n")
