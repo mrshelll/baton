@@ -1,8 +1,10 @@
 """The CLI: exit codes are the protocol with the model."""
+import json
 import os
 import subprocess
 import sys
 import unittest
+from datetime import datetime, timedelta, timezone
 
 from tests.helpers import REPO_ROOT, BaseCase, clean_env
 
@@ -416,6 +418,105 @@ class TestWriteFromStdin(Base):
         self.assertNotIn(str(self.draft_path), p.stderr)
 
 
+class TestTheDurationOfAWrite(Base):
+    """`context` starts the clock and the `write` that succeeds stops it."""
+
+    BODY = "## State\nwhere we are\n"
+
+    def setUp(self):
+        super().setUp()
+        sys.path.insert(0, str(REPO_ROOT))
+        from lib import storage
+        self.storage = storage
+        self.paths = storage.Paths(self.project)
+
+    def write(self, body=BODY, code=OK, *args):
+        p = self.cli("write", "--mode", "memory", "--draft", "-", *args, stdin=body)
+        self.assertEqual(p.returncode, code, p.stderr)
+
+    def started(self, **ago):
+        self.paths.ensure_local()
+        self.paths.started.write_text(json.dumps({"ts": (
+            datetime.now(timezone.utc) - timedelta(**ago)).strftime("%Y-%m-%dT%H:%M:%SZ")}),
+            encoding="utf-8")
+
+    def writes(self, paths=None):
+        log = (paths or self.paths).log
+        if not log.exists():
+            return []
+        entries = [json.loads(l) for l in log.read_text(encoding="utf-8").splitlines()]
+        return [e for e in entries if e["event"] == "write"]
+
+    def test_a_write_logs_its_duration(self):
+        self.write()
+        self.cli("context")
+        self.assertTrue(self.paths.started.exists())
+        self.write()
+        entry = self.writes()[-1]
+        self.assertIs(type(entry["seconds"]), int)
+        self.assertGreaterEqual(entry["seconds"], 0)
+        text = self.handoff()
+        self.assertEqual(entry["result"], f"written: memory, {len(text.splitlines())} lines, "
+                                          f"{len(text)} characters")
+        self.assertFalse(self.paths.started.exists(), "used up")
+
+    def test_context_creates_nothing_in_a_new_project(self):
+        self.assertEqual(self.cli("context").returncode, OK)
+        self.assertFalse((self.project / ".baton").exists())
+        self.write()
+        self.assertNotIn("seconds", self.writes()[-1], "nobody saw it begin")
+
+    def test_an_old_start_gives_no_duration(self):
+        for ago in ({"minutes": 31}, {"minutes": -5}):
+            with self.subTest(ago=ago):
+                self.started(**ago)
+                self.write()
+                self.assertNotIn("seconds", self.writes()[-1])
+                self.assertFalse(self.paths.started.exists())
+
+    def test_a_corrupt_start_gives_no_duration(self):
+        for junk in (b"", b"{", b"[]", b'{"ts": 7}', b"\xff\xfe"):
+            with self.subTest(junk=junk):
+                self.paths.ensure_local()
+                self.paths.started.write_bytes(junk)
+                self.write()
+                self.assertNotIn("seconds", self.writes()[-1])
+
+    def test_a_rejected_write_does_not_stop_the_clock(self):
+        self.write()
+        self.started(minutes=2)
+        self.write("## Traps\nno state here\n", INVALID)
+        self.write("## State\n" + "filler line\n" * 200, OVER_BUDGET)
+        self.assertEqual(len(self.writes()), 1, "a rejection is not a write")
+        self.write()
+        self.assertGreaterEqual(self.writes()[-1]["seconds"], 120)
+
+    def test_a_second_context_starts_the_clock_again(self):
+        self.write()
+        self.started(minutes=10)
+        self.cli("context")
+        self.write()
+        self.assertLess(self.writes()[-1]["seconds"], 60)
+
+    def test_the_clock_and_the_log_are_the_target_project_s(self):
+        sub = self.storage.Paths(self.project / "sub")
+        sub.root.mkdir()
+        self.write(self.BODY, OK, "--project", "sub")
+        self.cli("context", "--project", "sub")
+        self.assertTrue(sub.started.exists())
+        self.write(self.BODY, OK, "--project", "sub")
+        self.assertIn("seconds", self.writes(sub)[-1])
+        self.assertFalse(self.paths.log.exists())
+
+    def test_a_log_that_cannot_be_written_does_not_fail_the_write(self):
+        self.paths.log.mkdir(parents=True)
+        self.paths.started.mkdir()
+        self.assertEqual(self.cli("context").returncode, OK)
+        self.write()
+        self.assertEqual(self.cli("context").returncode, OK)
+        self.assertIn("where we are", self.handoff())
+
+
 class TestShow(Base):
     def test_no_handoff_is_stated_without_failing(self):
         p = self.cli("show")
@@ -462,6 +563,20 @@ class TestDoctor(Base):
         p = self.cli("doctor")
         self.assertIn("Last hook run:", p.stdout)
         self.assertNotIn("NO trace at all", p.stdout)
+
+    def test_doctor_does_not_take_a_write_for_a_hook(self):
+        for _ in range(2):
+            self.assertEqual(self.cli("write", "--mode", "memory", "--draft", "-",
+                                      stdin="## State\nx\n").returncode, OK)
+        self.assertIn("NO trace at all", self.cli("doctor").stdout)
+
+    def test_a_write_does_not_make_an_old_hook_run_recent(self):
+        self.assertEqual(self.cli("write", "--mode", "memory", "--draft", "-",
+                                  stdin="## State\nx\n").returncode, OK)
+        log = self.project / ".baton" / "local" / "log.jsonl"
+        log.write_text('{"ts": "2026-09-03T10:00:00Z", "event": "stop", "result": "silent"}\n'
+                       + log.read_text(encoding="utf-8"), encoding="utf-8")
+        self.assertIn("has not fired since 2026-09-03T10:00:00Z", self.cli("doctor").stdout)
 
 
 class TestDoctorContextWindow(Base):

@@ -150,6 +150,7 @@ def cmd_context(args) -> int:
     out += ["  " + l for l in gitinfo.context_block(snap, strings).split("\n")]
 
     if paths.document.is_file():
+        storage.mark_started(paths)
         try:
             current = paths.document.read_text(encoding="utf-8", errors="replace")
             m = budget.measure(current)
@@ -335,6 +336,11 @@ def cmd_write(args) -> int:
         storage.mark_close(marks, session,
                            "\n".join(receipt + [strings["auto_handoff"]["ready"]]))
 
+    seconds = storage.take_started(paths)
+    storage.log_event(paths, event="write",
+                      result=f"written: {mode}, {m.lines} lines, {m.characters} characters",
+                      **({} if seconds is None else {"seconds": seconds}))
+
     # Already written: an arrow the terminal cannot encode (cp1252), or a
     # stdout that started closed (None), must not turn this exit into a failure.
     encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
@@ -409,12 +415,13 @@ def cmd_load(args) -> int:
 
 
 def _last_log_entry(paths: storage.Paths):
-    """Returns (stamp, hours since then) or (None, None)."""
+    """The last time a hook ran: (stamp, hours since then) or (None, None).
+
+    `write` leaves entries too, and it is no hook: it runs where none does."""
     try:
-        lines = [l for l in paths.log.read_text(encoding="utf-8").split("\n") if l.strip()]
-        if not lines:
-            return None, None
-        ts = json.loads(lines[-1])["ts"]
+        lines = paths.log.read_text(encoding="utf-8").split("\n")
+        entries = (json.loads(l) for l in reversed(lines) if l.strip())
+        ts = next((e["ts"] for e in entries if e.get("event") != "write"), None)
         when = storage.from_utc(ts)
         if when is None:
             return None, None

@@ -139,6 +139,7 @@ class Paths:
         self.window = self.local / "window.json"
         self.compact_request = self.local / "compact-request.json"
         self.close_turn = self.local / "close-turn.json"
+        self.started = self.local / "started.json"
         self.log = self.local / "log.jsonl"
         self.lock = self.local / ".lock"
         self.mod_seen = self.local / "mod-seen"
@@ -218,7 +219,7 @@ def _free_name(folder: Path, base: str) -> Path:
 
 
 def log_event(paths: Paths, event: str, result: str, **extra) -> None:
-    """Record that a hook ran.
+    """Record that a hook ran, or, as `write`, that the CLI wrote a handoff.
 
     This is the only thing that tells "the hook did not fire" apart from "it
     fired and stayed quiet because there was no document": identical from the
@@ -613,6 +614,30 @@ def take_close(paths: Paths, session_id: str) -> str:
     except OSError:
         return ""
     return text if usable else ""
+
+
+#: Past this, the `context` that started the clock was not for this handoff.
+STARTED_MINUTES = 30
+
+
+def mark_started(paths: Paths) -> None:
+    """A handoff begins now. Only for a project that already has one: this would
+    create the `.baton/` of any other."""
+    write_json(paths.started, {"ts": now_utc()})
+
+
+def take_started(paths: Paths) -> int | None:
+    """Whole seconds since `mark_started`, whose mark is removed; None when
+    nobody knows. Never raises."""
+    when = from_utc(read_json(paths.started).get("ts"))
+    try:
+        paths.started.unlink(missing_ok=True)
+    except OSError:
+        return None  # it would time the next one from here too
+    if when is None:
+        return None
+    seconds = int((datetime.now(timezone.utc) - when).total_seconds())
+    return seconds if 0 <= seconds <= STARTED_MINUTES * 60 else None
 
 
 #: How long a compaction note says "this session is ready to start over".
