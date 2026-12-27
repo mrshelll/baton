@@ -251,6 +251,21 @@ class TestLoad(Base):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("Cited paths that no longer exist: lib/gone.py.", p.stdout)
 
+    def test_a_load_cut_short_is_not_recorded(self):
+        import importlib.util
+        from unittest import mock
+        spec = importlib.util.spec_from_file_location(
+            "baton_cli_load", REPO_ROOT / "scripts" / "baton.py")
+        cli = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = cli   # its dataclass looks itself up there
+        self.addCleanup(sys.modules.pop, spec.name, None)
+        spec.loader.exec_module(cli)
+        with mock.patch.object(cli.gitinfo, "missing_notice", side_effect=RuntimeError("cut short")), \
+                mock.patch.dict(os.environ, clean_env(), clear=True), \
+                self.assertRaisesRegex(RuntimeError, "cut short"):
+            cli.main(["load", "radar", "--cwd", str(self.project)])
+        self.assertNotIn("already been delivered", self.cli("load", "radar").stdout)
+
     def test_the_second_load_says_it_is_a_repeat(self):
         self.cli("load", "radar")
         p = self.cli("load", "radar")

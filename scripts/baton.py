@@ -429,12 +429,12 @@ def cmd_load(args) -> int:
     fields = document.read_fields(text)
     notice = gitinfo.freshness(ctx.target.path, fields.get("date"), fields.get("branch", ""),
                                fields.get("commit", ""), ctx.strings).notice()
-    repeat = storage.record_delivery(
-        ctx.paths, document.fingerprint(text, ctx.strings["context_section"]))
-
     body = document.extract_body(text, ctx.strings["context_section"]) or text
     missing = gitinfo.missing_notice(ctx.target.path, body, fields.get("commit", ""),
                                      ctx.strings, ctx.root)
+    # Recorded once the slow part, git, is behind, like the hook's own delivery.
+    repeat = storage.record_delivery(
+        ctx.paths, document.fingerprint(text, ctx.strings["context_section"]))
     print(output.wrap(
         body=body, mode=document.read_mode(text), written=fields.get("date", "?"),
         source=ctx.target.rel, freshness_notice="\n".join(filter(None, (notice, missing))),
