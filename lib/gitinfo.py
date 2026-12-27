@@ -1,6 +1,6 @@
 """Everything baton knows about git. And only here.
 
-Two uses:
+Three uses:
 
 1. **Snapshot**: branch, commit and uncommitted files, written into the document
    by CODE. The model does not write them, so it cannot get them wrong nor spend
@@ -8,17 +8,24 @@ Two uses:
 2. **Freshness**: when injecting, compare the document against the repo as it is
    now and flag what changed. Flag, never expire: a project idle for two weeks
    does not invalidate its handoff.
+3. **Missing paths**: when injecting, name the files the document cites and the
+   project no longer has.
 
 Module rule: no function raises and no function stalls. Every git call has a
 timeout, and if git is missing or hangs we degrade to "no-git".
 """
 from __future__ import annotations
 
+import os
+import posixpath
 import shutil
 import subprocess
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+
+from lib import document, output
 
 #: A session start cannot wait on a stalled git (huge repo, network disk, locked
 #: index). Three seconds and we carry on without those facts.
@@ -26,6 +33,9 @@ TIMEOUT = 3
 
 #: How many dirty files are named before summarising. The rest are counted.
 MAX_DIRTY = 10
+
+#: How many missing paths are named: enough to distrust the document.
+MAX_MISSING = 5
 
 NO_GIT = "no-git"
 
@@ -62,14 +72,14 @@ def _git_available_now() -> bool:
     return _git_available
 
 
-def _git(root, *args):
+def _git(root, *args, timeout=TIMEOUT):
     """Run git and return stdout, or None on any problem."""
     if not _git_available_now():
         return None
     try:
         p = subprocess.run(
             ("git", "-C", str(root)) + args,
-            capture_output=True, timeout=TIMEOUT, check=False,
+            capture_output=True, timeout=timeout, check=False,
         )
     except Exception:
         return None
@@ -238,3 +248,53 @@ def freshness(root, document_date, document_branch, document_commit, strings) ->
                 changed = len([x for x in listing.split("\0") if x and not _is_own(x)])
 
     return Freshness(True, days, document_branch or "", s.branch, new, changed, lost, strings)
+
+
+def _on_disk(root, path: str) -> bool:
+    """False only when `path` is known not to be there: a folder that cannot be
+    read, a name the disk cannot hold or a `~` nobody can expand proves nothing."""
+    try:
+        os.stat(Path(root) / Path(path).expanduser())
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except (OSError, ValueError, RuntimeError):
+        return True
+    return True
+
+
+def missing_paths(root, cited: list[str], timeout: float = TIMEOUT) -> list[str]:
+    """Those of `cited` that are neither on disk under `root` nor the end of the
+    path of one of its files: people write `mod/band.tsx` for
+    `hooks/mod/band.tsx`. Without git, or if it fails, only the disk counts.
+    Never raises."""
+    gone = [path for path in cited if not _on_disk(root, path)]
+    if not gone:
+        return []
+    listing = _git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard",
+                   timeout=timeout) or ""
+    names = {posixpath.basename(path) for path in gone}
+    files = [f for f in listing.split("\0") if posixpath.basename(f) in names]
+
+    def known(path: str) -> bool:
+        end = "/" + posixpath.normpath(path).lstrip("/")
+        # The index keeps a deleted file until the deletion is staged.
+        return any(("/" + f).endswith(end) and _on_disk(root, f) for f in files)
+
+    return [path for path in gone if not known(path)]
+
+
+def missing_notice(root, body: str, strings, session_root=None) -> str:
+    """The line that names the paths `body` cites and nobody can find, or "".
+
+    A sub-project's handoff also cites paths from the folder the session works
+    in: with `session_root`, a path has to be missing from both. The two share
+    one git timeout, because a SessionStart that takes too long delivers nothing.
+    """
+    missing = document.cited_paths(body)
+    deadline = time.monotonic() + TIMEOUT
+    for folder in dict.fromkeys((root, session_root or root)):
+        missing = missing_paths(folder, missing, max(deadline - time.monotonic(), 0))
+    if not missing:
+        return ""
+    return strings["freshness"]["missing_paths"].format(
+        paths=output.sanitize(", ".join(missing[:MAX_MISSING])))

@@ -1,9 +1,11 @@
 """git: deterministic snapshot and freshness notice. Always degrade, never raise."""
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 from tests.helpers import REPO_ROOT, BaseCase
 
@@ -198,5 +200,112 @@ class TestFreshness(BaseCase):
                      (gitinfo.now_iso(), "main", "0" * 7)):
             with self.subTest(args=args):
                 self.assertIn("Freshness notice", self.freshness(*args).notice())
+
+
+class TestMissingPaths(BaseCase):
+    def add(self, *names):
+        for name in names:
+            path = self.project / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("x", encoding="utf-8")
+
+    def missing(self, *cited):
+        return gitinfo.missing_paths(self.project, list(cited))
+
+    def test_missing_paths(self):
+        self.init_git()
+        self.add("hooks/mod/band.tsx")   # untracked: it counts all the same
+        cited = ("hooks/mod/band.tsx", "mod/band.tsx", "mod/gone.tsx", "od/band.tsx")
+        self.assertEqual(self.missing(*cited), ["mod/gone.tsx", "od/band.tsx"])
+        self.git("add", "-A")
+        self.assertEqual(self.missing(*cited), ["mod/gone.tsx", "od/band.tsx"])
+
+    def test_without_git_only_the_disk_counts(self):
+        self.add("hooks/mod/band.tsx")
+        self.assertEqual(self.missing("hooks/mod/band.tsx", "mod/band.tsx"), ["mod/band.tsx"])
+        self.init_git()
+        with NoGit():
+            self.assertEqual(self.missing("hooks/mod/band.tsx", "mod/band.tsx"), ["mod/band.tsx"])
+
+    def test_a_deleted_file_git_still_lists_is_missing(self):
+        self.init_git()
+        self.add("lib/gone.py")
+        self.git("add", "-A")
+        (self.project / "lib" / "gone.py").unlink()
+        self.assertEqual(self.missing("lib/gone.py"), ["lib/gone.py"])
+
+    def test_an_accented_name_is_found_by_its_suffix(self):
+        self.init_git()
+        self.add("docs/guía/año.md")
+        self.assertEqual(self.missing("guía/año.md", "./guía/año.md"), [])
+
+    def test_git_is_not_asked_when_nothing_is_missing(self):
+        self.add("lib/a.py")
+        with mock.patch.object(gitinfo, "_git", side_effect=AssertionError("asked")):
+            self.assertEqual(self.missing("lib/a.py"), [])
+
+    def test_a_git_that_hangs_leaves_only_the_disk(self):
+        self.init_git()
+        self.add("hooks/mod/band.tsx")
+        with mock.patch.object(gitinfo.subprocess, "run",
+                               side_effect=subprocess.TimeoutExpired("git", 3)):
+            self.assertEqual(self.missing("mod/band.tsx"), ["mod/band.tsx"])
+
+    def test_the_home_folder_and_absolute_paths(self):
+        self.add("notes/a.md")
+        with mock.patch.dict(os.environ, {"HOME": str(self.project)}):
+            self.assertEqual(self.missing("~/notes/a.md", "~/notes/b.md",
+                                          f"{self.project}/notes/a.md", "/no-such-dir/b.md"),
+                             ["~/notes/b.md", "/no-such-dir/b.md"])
+
+    def test_what_cannot_be_looked_up_is_not_reported(self):
+        self.add("lib/here.py")
+        self.assertEqual(self.missing("~no-such-user-baton/a.md", "lib/" + "a" * 300 + ".py",
+                                      "lib/\0.py"), [])
+
+    def notice(self, body, *more):
+        return gitinfo.missing_notice(self.project, body, S, *more)
+
+    def test_the_notice_names_five_at_most(self):
+        self.add("lib/here.py")
+        self.assertEqual(self.notice("## State\n`lib/here.py` lib/loose.py\n"), "")
+        notice = self.notice(" ".join(f"`lib/gone{i}.py`" for i in range(8)))
+        self.assertIn("lib/gone0.py, lib/gone1.py", notice)
+        self.assertIn("lib/gone4.py", notice)
+        self.assertNotIn("lib/gone5.py", notice)
+
+    def test_a_path_from_the_session_s_root_is_not_missing(self):
+        self.add("docs/plan.md", "app/lib/a.py")
+        notice = gitinfo.missing_notice(
+            self.project / "app", "`docs/plan.md` `lib/a.py` `lib/gone.py`", S, self.project)
+        self.assertIn("lib/gone.py", notice)
+        self.assertNotIn("plan.md", notice)
+        self.assertNotIn("lib/a.py", notice)
+
+    def test_the_paths_of_the_other_root_do_not_use_up_the_five(self):
+        self.add(*(f"docs/p{i}.md" for i in range(6)))
+        body = " ".join([f"`docs/p{i}.md`" for i in range(6)] + ["`lib/gone.py`"])
+        (self.project / "app").mkdir()
+        self.assertIn("lib/gone.py",
+                      gitinfo.missing_notice(self.project / "app", body, S, self.project))
+
+    def test_two_roots_share_one_git_timeout(self):
+        # A SessionStart is cut at 10 s, and git has already been asked a lot.
+        (self.project / "app").mkdir()
+        given = []
+
+        def slow(cmd, timeout, **_):
+            given.append(timeout)
+            clock[0] += timeout
+            raise subprocess.TimeoutExpired(cmd, timeout)
+
+        clock = [100.0]
+        with mock.patch.object(gitinfo.subprocess, "run", slow), \
+                mock.patch.object(gitinfo.time, "monotonic", lambda: clock[0]):
+            notice = gitinfo.missing_notice(self.project / "app", "`lib/gone.py`", S, self.project)
+        self.assertIn("lib/gone.py", notice)
+        self.assertLessEqual(sum(given), gitinfo.TIMEOUT)
+
+
 if __name__ == "__main__":
     unittest.main()

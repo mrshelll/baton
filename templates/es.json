@@ -55,7 +55,8 @@
     "commits": ". Desde entonces hay {commits} commits nuevos y {files} ficheros cambiados",
     "closing": ". Da por incierto lo que diga del estado del código: verifícalo contra el repo. Las decisiones y las trampas suelen seguir valiendo; el estado y el siguiente paso, no.",
     "rebased": "[baton] Aviso de frescura: el commit que registró este traspaso ya no existe en esta rama -- hubo rebase, squash o cambio de rama. No puedo medir cuánto ha cambiado el código desde entonces. Trátalo como una nota antigua.",
-    "no_git": "[baton] Aviso de frescura: este proyecto no es un repositorio git (o git no está disponible), así que solo puedo decirte la edad: el traspaso se escribió hace {days} días."
+    "no_git": "[baton] Aviso de frescura: este proyecto no es un repositorio git (o git no está disponible), así que solo puedo decirte la edad: el traspaso se escribió hace {days} días.",
+    "missing_paths": "[baton] Rutas citadas que ya no existen: {paths}. Búscalas antes de fiarte de lo que diga de ellas."
   },
   "budget": {
     "header": "baton: el traspaso NO cabe en el presupuesto. No se ha escrito nada.\nEl traspaso anterior ({path}) sigue intacto.",

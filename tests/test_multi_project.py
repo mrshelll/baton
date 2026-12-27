@@ -223,6 +223,16 @@ class TestLoad(Base):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertNotIn("new commits", p.stdout)
 
+    def test_it_names_the_paths_neither_the_project_nor_the_root_has(self):
+        radar = self.sub("proyectos/radar",
+                         body="## State\n`lib/a.py` `docs/plan.md` `lib/gone.py`\n")
+        for path in (radar / "lib" / "a.py", self.project / "docs" / "plan.md"):
+            path.parent.mkdir(parents=True)
+            path.write_text("x", encoding="utf-8")
+        p = self.cli("load", "radar")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("Cited paths that no longer exist: lib/gone.py.", p.stdout)
+
     def test_the_second_load_says_it_is_a_repeat(self):
         self.cli("load", "radar")
         p = self.cli("load", "radar")
@@ -575,6 +585,14 @@ class TestClearAfterCompaction(Base):
 
     def active(self):
         return projects.read_active(self.project, projects.discover(self.project))
+
+    def test_the_kept_project_s_paths_are_looked_for_at_the_root_too(self):
+        self.load()
+        self.compaction()
+        self.handoff(self.project / "alfa", body="## State\n`docs/plan.md` `lib/gone.py`\n")
+        (self.project / "docs").mkdir()
+        (self.project / "docs" / "plan.md").write_text("x", encoding="utf-8")
+        self.assertIn("Cited paths that no longer exist: lib/gone.py.", self.context(self.clear()))
 
     # -- the chain ---------------------------------------------------------------
     def test_load_compact_clear_continues_the_project_with_its_handoff(self):

@@ -122,7 +122,7 @@ def _session_start(entry: dict, paths: storage.Paths, cfg, root, found) -> tuple
         if kpaths.document.is_file():
             payload, mode = _deliver(kpaths, kept.rel, output.load_strings(kcfg["language"]),
                                      source, receipt, cfg["receipt_lines"],
-                                     session=session)
+                                     session=session, session_root=root)
             return payload, f"injected {mode} mode for {kept.name}, kept after the compaction"
 
     strings = output.load_strings(cfg["language"])
@@ -150,9 +150,10 @@ def _session_start(entry: dict, paths: storage.Paths, cfg, root, found) -> tuple
 
 
 def _deliver(paths: storage.Paths, source_label: str, strings: dict, source: str,
-             receipt: bool, receipt_lines: int, index: str = "", cards=(), session: str = ""):
+             receipt: bool, receipt_lines: int, index: str = "", cards=(), session: str = "",
+             session_root=None):
     """`(payload, mode)`: the handoff at `paths` wrapped for the model, with its
-    receipt when `receipt`.
+    receipt when `receipt`. `session_root` when it is not the project's own.
 
     A resumed conversation that already holds this same handoff gets the receipt
     alone: a second copy would tell it, mid-task, to greet and wait."""
@@ -172,10 +173,13 @@ def _deliver(paths: storage.Paths, source_label: str, strings: dict, source: str
     repeat = storage.record_delivery(
         paths, fingerprint, count=(source != "compact" and not held), session_id=session, mode=mode)
 
+    body = document.extract_body(text, strings["context_section"]) or text
+    # Apart from `notice`: a path that is gone does not make the handoff stale.
+    missing = "" if held else gitinfo.missing_notice(paths.root, body, strings, session_root)
     context = output.wrap(
-        body=document.extract_body(text, strings["context_section"]) or text,
-        mode=mode, written=fields.get("date", "?"), source=source_label,
-        freshness_notice=notice, repeat=repeat, strings=strings, index=index,
+        body=body, mode=mode, written=fields.get("date", "?"), source=source_label,
+        freshness_notice="\n".join(filter(None, (notice, missing))),
+        repeat=repeat, strings=strings, index=index,
     )
 
     payload = {}

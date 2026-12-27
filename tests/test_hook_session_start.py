@@ -126,6 +126,64 @@ class TestFreshnessOnInjection(Base):
         self.assertNotIn("Freshness notice", self.context(self.start()[1]))
 
 
+class TestMissingPathsOnInjection(Base):
+    NOTICE = "Cited paths that no longer exist"
+
+    def today(self, body):
+        import datetime
+        now = datetime.datetime.now().astimezone().replace(microsecond=0).isoformat()
+        self.write_handoff(date=now, branch="no-git", commit="no-git", body=body)
+
+    def test_the_delivery_names_the_missing_paths(self):
+        (self.project / "lib").mkdir()
+        (self.project / "lib" / "here.py").write_text("x", encoding="utf-8")
+        self.today("## State\n`lib/here.py` and `lib/gone.py:12`\n")
+        _, out, _ = self.start()
+        notice = next(l for l in self.context(out).split("\n") if self.NOTICE in l)
+        self.assertIn("lib/gone.py", notice)
+        self.assertNotIn("lib/here.py", notice)
+        self.assertLess(self.context(out).index(self.NOTICE),
+                        self.context(out).index(S["document_open"]))
+        self.assertNotIn(S["receipt"]["stale"], out["systemMessage"])
+
+    def test_it_goes_along_with_the_freshness_notice(self):
+        self.write_handoff(date="2020-01-01T00:00:00Z", body="## State\n`lib/gone.py`\n")
+        text = self.context(self.start()[1])
+        self.assertIn("Freshness notice", text)
+        self.assertIn(self.NOTICE, text)
+
+    def test_nothing_missing_spends_no_lines(self):
+        self.today("## State\n`lib/`, `/clear` and lib/loose.py\n")
+        self.assertNotIn(self.NOTICE, self.context(self.start()[1]))
+
+    def test_a_compaction_checks_too(self):
+        self.today("## State\n`lib/gone.py`\n")
+        self.assertIn(self.NOTICE, self.context(self.start(source="compact")[1]))
+
+    def test_a_handoff_already_held_is_not_checked(self):
+        import importlib.util
+        import io
+        import os
+        from contextlib import redirect_stdout
+        from unittest import mock
+        from tests.helpers import clean_env
+        spec = importlib.util.spec_from_file_location(
+            "baton_hook_held", REPO_ROOT / "hooks" / "baton_hook.py")
+        hook = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(hook)
+        self.today("## State\n`lib/gone.py`\n")
+        self.start()
+        stdin = io.StringIO(json.dumps(self.payload("SessionStart", source="resume")))
+        captured = io.StringIO()
+        with mock.patch.object(hook.gitinfo, "missing_notice",
+                               side_effect=AssertionError("checked")), \
+                mock.patch.dict(os.environ, clean_env(), clear=True), \
+                mock.patch.object(sys, "argv", ["baton_hook.py", "session-start"]), \
+                mock.patch.object(sys, "stdin", stdin), redirect_stdout(captured):
+            self.assertEqual(hook.main(), 0)
+        self.assertIn("already in this conversation", json.loads(captured.getvalue())["systemMessage"])
+
+
 class TestDeliveryRegister(Base):
     def test_flags_a_repeat_delivery(self):
         self.write_handoff()

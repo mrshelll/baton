@@ -372,10 +372,10 @@ def cmd_load(args) -> int:
     """Deliver one project's handoff and make it this session's active one.
 
     It prints exactly what the hook would have injected: same wrapper, same
-    freshness, same repeat notice, same trim. A handoff has to carry identical
-    guarantees whether it arrived through the hook or through this command --
-    otherwise the mode instruction becomes something the model can be talked out
-    of by taking the other route.
+    freshness, same missing paths, same repeat notice, same trim. A handoff has
+    to carry identical guarantees whether it arrived through the hook or through
+    this command -- otherwise the mode instruction becomes something the model
+    can be talked out of by taking the other route.
     """
     ctx, code = _resolve(args)
     if code:
@@ -392,11 +392,12 @@ def cmd_load(args) -> int:
     repeat = storage.record_delivery(
         ctx.paths, document.fingerprint(text, ctx.strings["context_section"]))
 
+    body = document.extract_body(text, ctx.strings["context_section"]) or text
+    missing = gitinfo.missing_notice(ctx.target.path, body, ctx.strings, ctx.root)
     print(output.wrap(
-        body=document.extract_body(text, ctx.strings["context_section"]) or text,
-        mode=document.read_mode(text), written=fields.get("date", "?"),
-        source=ctx.target.rel, freshness_notice=notice, repeat=repeat,
-        strings=ctx.strings))
+        body=body, mode=document.read_mode(text), written=fields.get("date", "?"),
+        source=ctx.target.rel, freshness_notice="\n".join(filter(None, (notice, missing))),
+        repeat=repeat, strings=ctx.strings))
 
     if ctx.target.is_root:
         projects.clear_active(ctx.root)

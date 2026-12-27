@@ -54,7 +54,8 @@
     "commits": ". Since then there are {commits} new commits and {files} changed files",
     "closing": ". Treat anything it says about the state of the code as uncertain: verify it against the repo. Decisions and traps usually still hold; the state and the next step do not.",
     "rebased": "[baton] Freshness notice: the commit that recorded this handoff no longer exists on this branch -- there was a rebase, a squash or a branch change. I cannot measure how much the code has changed since. Treat the handoff as an old note.",
-    "no_git": "[baton] Freshness notice: this project is not a git repository (or git is unavailable), so all I can tell you is the age: the handoff was written {days} days ago."
+    "no_git": "[baton] Freshness notice: this project is not a git repository (or git is unavailable), so all I can tell you is the age: the handoff was written {days} days ago.",
+    "missing_paths": "[baton] Cited paths that no longer exist: {paths}. Look for them before trusting what it says about them."
   },
   "budget": {
     "header": "baton: the handoff does NOT fit the budget. Nothing has been written.\nThe previous handoff ({path}) is untouched.",

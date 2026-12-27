@@ -122,6 +122,42 @@ class TestNamesAFile(unittest.TestCase):
         self.check(True, "a.c:3", "`a.c`", "src/a.c", "`.gitignore`", "~/.zshrc")
 
 
+class TestCitedPaths(unittest.TestCase):
+    """What the delivery looks for on disk: a wrong hit is a false alarm there,
+    so only what is plainly a path counts."""
+
+    def test_cited_paths(self):
+        body = ("`src/pay.ts:214` `lib/a.py` `lib/a.py:3-9` `~/x/y.md` "
+                "`/clear` `origin/main` `src/*.ts` `https://a.co/b.html` `foo.bar()` lib/loose.py")
+        self.assertEqual(document.cited_paths(body), ["src/pay.ts", "lib/a.py", "~/x/y.md"])
+
+    def test_what_looks_like_a_path_and_is_not(self):
+        for text in ("`release/v0.6.4`", "`node/2.x`", "`src/`", "`src/lib`", "`config/.env`",
+                     "`<project>/a.py`", "`$HOME/a.py`", "`${ROOT}/a.py`", "`src/{a,b}.ts`",
+                     "`app/[id]/page.tsx`", "`cat lib/a.py`", "`lib/a.foo()`", "`@/ui/Button.tsx`",
+                     "`HEAD~1:lib/a.py`", "`.../a.py`", "`a.py`", "", "`", "``", "`/`"):
+            with self.subTest(text=text):
+                self.assertEqual(document.cited_paths(text), [])
+
+    def test_what_is_a_path(self):
+        for text, path in (("`docs/año.md`", "docs/año.md"), ("``lib/a.py``", "lib/a.py"),
+                           ("`./lib/a.py`", "./lib/a.py"), ("`../b/a.py:3,7`", "../b/a.py"),
+                           ("`/etc/a.conf`", "/etc/a.conf"), ("`docs/v0.6.4.md`", "docs/v0.6.4.md"),
+                           ("`.github/workflows/ci.yml`", ".github/workflows/ci.yml"),
+                           ("`app/(auth)/page.tsx`", "app/(auth)/page.tsx")):
+            with self.subTest(text=text):
+                self.assertEqual(document.cited_paths(text), [path])
+
+    def test_the_backticks_pair_up_within_a_line(self):
+        # The comma between two quotes is not a quote, and one left open spoils
+        # its own line alone.
+        self.assertEqual(document.cited_paths("`git diff`,`lib/a.py`\nan open `one\n`lib/b.py`\n"),
+                         ["lib/a.py", "lib/b.py"])
+
+    def test_a_name_too_long_to_be_one_is_left_out(self):
+        self.assertEqual(document.cited_paths("`" + "a/" * 2000 + "b.py`"), [])
+
+
 class TestCompose(unittest.TestCase):
     def compose(self, body="## State\nx\n", mode="memory", **kw):
         base = dict(body=body, mode=mode, date="2026-09-03T10:00:00-05:00",

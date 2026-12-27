@@ -220,6 +220,36 @@ def _is_file(path: str, line: bool, quoted: bool) -> bool:
     return line and re.match(r"[^\W\d]\w", name) is not None
 
 
+_RE_QUOTED = re.compile(r"`([^`\n]+)`")
+
+#: A path and the lines cited after it. No spaces, wildcards, schemes nor
+#: placeholders (`<name>/a.py`), and `@/a.ts` is an import alias.
+_RE_PATH = re.compile(r"(?!@)([\w.@~+()/-]+?)(?::\d+(?:[-–:,]\d+)*)?")
+
+#: A longer one is not a citation, and five of them would push the document out
+#: of the context.
+MAX_CITED = 200
+
+
+def cited_paths(body: str) -> list[str]:
+    """The paths `body` cites in backticks, once each, in order and without
+    their line numbers.
+
+    Stricter than `names_a_file`, because here a false hit is a false alarm:
+    a path has a slash, and a name with an extension after the last one.
+    """
+    paths = {}
+    for quoted in _RE_QUOTED.findall(body):
+        m = _RE_PATH.fullmatch(quoted)
+        folder, slash, name = m.group(1).rpartition("/") if m else ("", "", "")
+        stem, _, extension = name.rpartition(".")
+        if (slash and stem and _RE_EXTENSION.fullmatch(extension)
+                and not _RE_RELEASE.fullmatch(name)
+                and "..." not in folder and len(m.group(1)) <= MAX_CITED):
+            paths[m.group(1)] = None
+    return list(paths)
+
+
 def compose(body, mode, date, branch, commit, context, strings) -> str:
     """Assemble the final file. This is the ONLY place that writes it."""
     header = [
