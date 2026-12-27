@@ -164,7 +164,8 @@ class TestMissingPathsOnInjection(Base):
         self.lose()
         self.assertIn(self.NOTICE, self.context(self.start(source="compact")[1]))
 
-    def test_a_handoff_already_held_is_not_checked(self):
+    def start_checking_with(self, check, source="startup"):
+        """A SessionStart run in process, with `check` in place of the notice's git."""
         import importlib.util
         import io
         import os
@@ -175,17 +176,31 @@ class TestMissingPathsOnInjection(Base):
             "baton_hook_held", REPO_ROOT / "hooks" / "baton_hook.py")
         hook = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(hook)
-        self.lose()
-        self.start()
-        stdin = io.StringIO(json.dumps(self.payload("SessionStart", source="resume")))
+        stdin = io.StringIO(json.dumps(self.payload("SessionStart", source=source)))
         captured = io.StringIO()
-        with mock.patch.object(hook.gitinfo, "missing_notice",
-                               side_effect=AssertionError("checked")), \
+        with mock.patch.object(hook.gitinfo, "missing_notice", side_effect=check), \
                 mock.patch.dict(os.environ, clean_env(), clear=True), \
                 mock.patch.object(sys, "argv", ["baton_hook.py", "session-start"]), \
                 mock.patch.object(sys, "stdin", stdin), redirect_stdout(captured):
             self.assertEqual(hook.main(), 0)
-        self.assertIn("already in this conversation", json.loads(captured.getvalue())["systemMessage"])
+        return json.loads(captured.getvalue())
+
+    def test_a_handoff_already_held_is_not_checked(self):
+        self.lose()
+        self.start()
+        out = self.start_checking_with(AssertionError("checked"), source="resume")
+        self.assertIn("already in this conversation", out["systemMessage"])
+
+    def test_a_delivery_that_never_went_out_is_not_recorded(self):
+        # The check may take seconds of git: a hook that dies there delivered
+        # nothing, and the session must not pass for one that holds the handoff.
+        self.lose()
+        out = self.start_checking_with(RuntimeError("cut short"))
+        self.assertNotIn("hookSpecificOutput", out)
+        self.assertFalse(storage.Paths(self.project).deliveries.exists())
+        text = self.context(self.start(source="resume")[1])
+        self.assertIn("MEMORY MODE", text)
+        self.assertNotIn("already been delivered", text)
 
 
 class TestDeliveryRegister(Base):

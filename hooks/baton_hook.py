@@ -168,15 +168,18 @@ def _deliver(paths: storage.Paths, source_label: str, strings: dict, source: str
     held = (source == "resume" and not index
             and storage.delivered_in(paths, fingerprint, session, mode))
 
-    # A compaction is not a new session: counting it would fire the "I already
-    # gave you this" notice for something the user never did.
-    repeat = storage.record_delivery(
-        paths, fingerprint, count=(source != "compact" and not held), session_id=session, mode=mode)
-
     body = document.extract_body(text, strings["context_section"]) or text
     # Apart from `notice`: a path that is gone does not make the handoff stale.
     missing = "" if held else gitinfo.missing_notice(
         paths.root, body, fields.get("commit", ""), strings, session_root)
+
+    # Recorded once the slow part, git, is behind: a hook killed there would
+    # leave a session on record as holding a handoff it never got. A compaction
+    # is not a new session: counting it would fire the "I already gave you this"
+    # notice for something the user never did.
+    repeat = storage.record_delivery(
+        paths, fingerprint, count=(source != "compact" and not held), session_id=session, mode=mode)
+
     context = output.wrap(
         body=body, mode=mode, written=fields.get("date", "?"), source=source_label,
         freshness_notice="\n".join(filter(None, (notice, missing))),
