@@ -8,6 +8,7 @@ gets an outcome instead of a second chance.
 """
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -48,6 +49,19 @@ def assembler(mode: str, root: Path, strings: dict):
     return assemble
 
 
+def _cites_one_on_disk(text: str, root: Path) -> bool:
+    """True when something `text` puts between backticks is a file, in the project
+    unless its path is absolute or starts at `~`. This is for the names that do
+    not look like one: `Makefile`, `bin/deploy`. Never raises."""
+    for token in text.split("`")[1::2]:
+        try:
+            if os.path.isfile(os.path.join(root, os.path.expanduser(token))):
+                return True
+        except ValueError:  # `~` before a name no user can have
+            pass
+    return False
+
+
 def build(body: str, mode: str, root: Path, cfg: dict, strings: dict) -> Built:
     """Validate the draft, compose the document and measure it. Writes nothing.
 
@@ -63,7 +77,8 @@ def build(body: str, mode: str, root: Path, cfg: dict, strings: dict) -> Built:
         # No git for a draft that will not be written.
         return Built("", parsed, budget.evaluate("", cfg["limits"]), mode)
     _, next_step = parsed.sections.get("next", ("", ""))
-    if mode == "continue" and not document.names_a_file(next_step):
+    if mode == "continue" and not (document.names_a_file(next_step)
+                                   or _cites_one_on_disk(next_step, root)):
         mode = document.SAFE_MODE
     final = assembler(mode, root, strings)(parsed.body)
     return Built(final, parsed, budget.evaluate(final, cfg["limits"]), mode)

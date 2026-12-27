@@ -4,7 +4,9 @@ The PostCompact hook writes a handoff through the same path as `baton.py write`;
 these tests pin what that shared path promises: it writes only a draft that is
 valid and fits, and on any other outcome the previous handoff is left alone.
 """
+import os
 import sys
+from unittest import mock
 
 from tests.helpers import REPO_ROOT, BaseCase
 
@@ -81,6 +83,40 @@ class TestHandoff(BaseCase):
         built = self.build("## State\nx\n## Next step\ndo Y in a.py:1\n", mode="continue")
         self.assertEqual(built.mode, "continue")
         self.assertEqual(document.read_mode(built.final), "continue")
+
+    def test_a_file_on_disk_counts_whatever_its_name(self):
+        home = self.project.parent
+        (self.project / "bin").mkdir()
+        for path in (self.project / "Makefile", self.project / "bin" / "deploy",
+                     self.project / "my notes", home / "elsewhere"):
+            path.write_text("x", encoding="utf-8")
+        absolute = str(self.project / "bin" / "deploy")
+        with mock.patch.dict(os.environ, HOME=str(home)):
+            for step, mode in (("fix the `Makefile`", "continue"),
+                               ("run `make`, then fix `bin/deploy`", "continue"),
+                               ("read `my notes`", "continue"),
+                               (f"fix `{absolute}`", "continue"),
+                               ("fix `~/elsewhere`", "continue"),
+                               ("fix the Makefile", "memory"),       # not cited: a word
+                               ("fix `bin/gone`", "memory"),
+                               ("look in `bin`", "memory"),          # a folder
+                               ("look in ``", "memory"),
+                               ("fix `~nobody-here/x`", "memory"),
+                               ("fix `a\0b`", "memory"),
+                               ("fix `~a\0b/x`", "memory"),
+                               (f"fix `{'x' * 5000}`", "memory")):
+                with self.subTest(step=step[:40]):
+                    built = self.build(f"## State\nx\n## Next step\n{step}\n", mode="continue")
+                    self.assertEqual(built.mode, mode)
+
+    def test_a_folder_that_cannot_be_read_does_not_raise(self):
+        closed = self.project / "closed"
+        closed.mkdir()
+        (closed / "deploy").write_text("x", encoding="utf-8")
+        closed.chmod(0)
+        self.addCleanup(closed.chmod, 0o755)
+        built = self.build("## State\nx\n## Next step\nfix `closed/deploy`\n", mode="continue")
+        self.assertEqual(built.mode, "memory")
 
     def test_memory_never_goes_up(self):
         built = self.build("## State\nx\n## Next step\ndo Y in a.py:1\n")
