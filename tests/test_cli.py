@@ -35,9 +35,11 @@ class TestContext(Base):
         self.assertIn(f"draft: saved to {draft} only if it is rejected",
                       self.cli("context").stdout)
 
-    def test_warns_about_the_missing_gitignore_line(self):
+    def test_the_missing_gitignore_line_is_not_the_model_s_business(self):
+        # It is for the person: the receipt says it, and here it would only
+        # invite one more command.
         self.init_git()
-        self.assertIn(".baton/local/", self.cli("context").stdout)
+        self.assertNotIn("gitignore", self.cli("context").stdout)
 
     def test_works_without_git(self):
         self.assertEqual(self.cli("context").returncode, OK)
@@ -324,6 +326,56 @@ class TestWrite(Base):
         self.assertIn("## Estado", doc)
         self.assertIn("## Contexto", doc)
         self.assertIn("mode: memory", doc, "the mode enum stays English in every language")
+
+
+class TestTheGitignoreLine(Base):
+    """The receipt says it until git leaves `.baton/local/` out."""
+
+    def init_git(self):
+        super().init_git()
+        self.git("config", "core.excludesFile", os.devnull)  # not whoever runs this
+
+    def receipt(self, *args):
+        p = self.cli("write", "--mode", "memory", "--draft", "-", *args, stdin="## State\nx\n")
+        self.assertEqual(p.returncode, OK, p.stderr)
+        return p.stdout.splitlines()
+
+    def ignore(self, line, where=""):
+        (self.project / where / ".gitignore").write_text(line + "\n", encoding="utf-8")
+
+    def test_it_is_the_last_line_while_it_is_missing(self):
+        self.init_git()
+        for _ in range(2):
+            receipt = self.receipt()
+            self.assertEqual(len(receipt), 3, receipt)
+            self.assertIn("`.baton/local/`", receipt[-1])
+            self.assertIn(str(self.project / ".gitignore"), receipt[-1])
+
+    def test_any_rule_that_covers_it_silences_it(self):
+        self.init_git()
+        for line in (".baton/local/", "/.baton/local", ".baton/", "**/.baton/local/"):
+            with self.subTest(line=line):
+                self.ignore(line)
+                self.assertEqual(len(self.receipt()), 2)
+
+    def test_a_sub_project_goes_by_the_rules_that_reach_it(self):
+        self.init_git()
+        (self.project / "sub").mkdir()
+        self.ignore(".baton/local/")   # anchored: it says nothing of sub/.baton
+        self.assertIn(str(self.project / "sub" / ".gitignore"),
+                      self.receipt("--project", "sub")[-1])
+        self.ignore("**/.baton/local/")
+        self.assertEqual(len(self.receipt("--project", "sub")), 2)
+
+    def test_without_a_repo_there_is_nothing_to_say(self):
+        self.assertEqual(len(self.receipt()), 2)
+
+    def test_it_speaks_the_project_s_language(self):
+        self.init_git()
+        (self.project / ".claude").mkdir()
+        (self.project / ".claude" / "baton.json").write_text('{"language": "es"}', encoding="utf-8")
+        p = self.cli("write", "--mode", "memory", "--draft", "-", stdin="## Estado\nx\n")
+        self.assertIn("añade `.baton/local/` a", p.stdout)
 
 
 class TestWriteFromStdin(Base):

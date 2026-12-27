@@ -111,14 +111,6 @@ def _resolve(args, allow_new: bool = False):
     return Ctx(root, target, cfg, paths, output.load_strings(cfg["language"]), found), OK
 
 
-def _gitignore_covers(root: Path) -> bool:
-    try:
-        text = (root / ".gitignore").read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return False
-    return any(l.strip().rstrip("/") == ".baton/local" for l in text.split("\n"))
-
-
 def _print_encodable(text: str) -> None:
     """Print whatever the terminal can take of `text`: a character it cannot
     encode (cp1252), or a stdout that started closed (None), is no failure."""
@@ -202,8 +194,6 @@ def _context(args) -> int:
             # decides the answer, and a plain repo never hears about it.
             out.append(strings["cli"]["cold_root"])
 
-    if snap.has_git and not _gitignore_covers(root):
-        out += ["", "missing from .gitignore (one line):  .baton/local/"]
     out += [f"config warning: {w}" for w in cfg.warnings]
 
     print("\n".join(out))
@@ -363,6 +353,8 @@ def cmd_write(args) -> int:
                    chars=m.characters, max_chars=cfg["limits"]["characters"], tokens=m.tokens)]
     if mode != args.mode:
         receipt.append(strings["cli"][downgraded].format(label=strings["sections"]["next"]))
+    if gitinfo.ignores(root, paths.log) is False:
+        receipt.append(strings["cli"]["gitignore"].format(path=root / ".gitignore"))
 
     # The session's root as the hook will find it from here, asked again: the
     # first handoff of the repo the shell stands in has just made it a root.

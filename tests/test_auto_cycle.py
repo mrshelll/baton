@@ -1,5 +1,6 @@
 """PostCompact captures, Stop asks. The automation covering what you don't control."""
 import json
+import os
 import subprocess
 import sys
 import unittest
@@ -889,6 +890,12 @@ class TestAWrittenHandoffEndsTheTurn(Base):
     def test_the_reason_a_mode_was_downgraded_is_shown(self):
         self.write("--mode", "continue")
         self.assertIn("continue → memory", self.batch()["stopReason"])
+
+    def test_the_missing_gitignore_line_is_shown_too(self):
+        self.init_git()
+        self.git("config", "core.excludesFile", os.devnull)
+        self.write()
+        self.assertIn(str(self.project / ".gitignore"), self.batch()["stopReason"])
 
     def test_the_receipt_speaks_the_project_s_language(self):
         self.configure(language="es")

@@ -101,6 +101,7 @@
     "stats": "  modo {mode} - {lines}/{max_lines} líneas, {chars}/{max_chars} caracteres (~{tokens} tokens)",
     "downgraded": "  modo continue → memory: «{label}» no cita ningún fichero",
     "downgraded_trimmed": "  modo continue → memory: «{label}» no cupo",
+    "gitignore": "  para que git no se lleve los ficheros propios de baton, añade `.baton/local/` a {path}",
     "no_draft": "baton: no encuentro el borrador en {path}.\nEnvía el cuerpo en el propio comando, con --draft - y un heredoc.",
     "invalid_mode": "baton: modo inválido '{mode}'. Usa: {valid}",
     "invalid_draft": "baton: el borrador no cumple el contrato. No se ha escrito nada.",
