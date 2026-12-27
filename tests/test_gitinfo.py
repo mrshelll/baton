@@ -350,8 +350,12 @@ class TestMissingPaths(BaseCase):
         for name in names:
             (self.project / name).unlink()
         notice = gitinfo.missing_notice(self.project, body, commit, S)
-        self.assertIn(": " + ", ".join(names[:5]) + ".", notice)
+        self.assertIn(": " + ", ".join(names[:5]) + ", +3 more.", notice)
         self.assertNotIn(names[5], notice)
+        es = gitinfo.missing_notice(self.project, body, commit, output.load_strings("es"))
+        self.assertIn(names[4] + ", +3 más.", es)
+        five = " ".join(f"`{name}`" for name in names[:5])
+        self.assertIn(names[4] + ". ", gitinfo.missing_notice(self.project, five, commit, S))
 
 
 if __name__ == "__main__":

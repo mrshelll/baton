@@ -327,5 +327,7 @@ def missing_notice(root, body: str, commit: str, strings, session_root=None) -> 
     missing = missing_paths(root, document.cited_paths(body), commit, session_root)
     if not missing:
         return ""
-    return strings["freshness"]["missing_paths"].format(
-        paths=output.sanitize(", ".join(missing[:MAX_MISSING])))
+    paths = output.sanitize(", ".join(missing[:MAX_MISSING]))
+    if len(missing) > MAX_MISSING:
+        paths += strings["context"]["and_more"].format(n=len(missing) - MAX_MISSING)
+    return strings["freshness"]["missing_paths"].format(paths=paths)
