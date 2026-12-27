@@ -325,9 +325,9 @@ def cmd_write(args) -> int:
         chars=m.characters, max_chars=cfg["limits"]["characters"], tokens=m.tokens))
     if mode != args.mode:
         line = strings["cli"][downgraded].format(label=strings["sections"]["next"])
-        # Already written: an arrow the terminal cannot encode (cp1252) must not
-        # turn this exit into a failure.
-        encoding = sys.stdout.encoding or "utf-8"
+        # Already written: an arrow the terminal cannot encode (cp1252), or a
+        # stdout that started closed (None), must not turn this exit into a failure.
+        encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
         print(line.encode(encoding, "replace").decode(encoding))
     return OK
 

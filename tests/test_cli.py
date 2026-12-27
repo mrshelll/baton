@@ -154,6 +154,17 @@ class TestWrite(Base):
         self.assertEqual(p.returncode, OK, p.stderr)
         self.assertNotIn(b"Traceback", p.stderr)
 
+    def test_a_closed_stdout_does_not_fail_a_written_handoff(self):
+        # `>&-`: Python starts with no sys.stdout at all.
+        self.draft("## State\nx\n")
+        p = subprocess.run(
+            ["sh", "-c", 'exec "$@" >&-', "sh", sys.executable,
+             str(REPO_ROOT / "scripts" / "baton.py"), "write", "--mode", "continue",
+             "--cwd", str(self.project)],
+            stderr=subprocess.PIPE, text=True, timeout=60, env=clean_env())
+        self.assertEqual(p.returncode, OK, p.stderr)
+        self.assertIn("mode: memory", self.handoff())
+
     def test_going_over_budget_is_exit_one(self):
         self.draft("## State\n" + "filler line\n" * 200)
         p = self.cli("write", "--mode", "memory")
