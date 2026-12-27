@@ -69,17 +69,60 @@ class TestWrite(Base):
         self.assertEqual(p.returncode, INVALID)
         self.assertIn("State", p.stderr)
 
-    def test_filler_is_a_structure_error(self):
+    def test_a_filler_section_is_left_out(self):
         self.draft("## State\nx\n## Blockers\nnone\n")
         p = self.cli("write", "--mode", "memory")
-        self.assertEqual(p.returncode, INVALID)
-        self.assertIn("DELETE", p.stderr)
+        self.assertEqual(p.returncode, OK, p.stderr)
+        self.assertNotIn("Blockers", self.handoff())
 
-    def test_continue_without_a_next_step(self):
+    def test_continue_without_a_file_is_written_as_memory(self):
+        for tail in ("", "## Next step\nask Miguel\n"):
+            with self.subTest(tail=tail):
+                self.draft("## State\nx\n" + tail)
+                p = self.cli("write", "--mode", "continue")
+                self.assertEqual(p.returncode, OK, p.stderr)
+                self.assertIn("mode: memory", self.handoff())
+                receipt = p.stdout.splitlines()
+                self.assertEqual(len(receipt), 3, p.stdout)
+                self.assertIn("mode memory", receipt[1])
+                self.assertIn("continue → memory", receipt[2])
+                self.assertIn("Next step", receipt[2])
+
+    def test_a_mode_that_stands_is_not_mentioned(self):
+        for mode in ("continue", "memory"):
+            with self.subTest(mode=mode):
+                self.draft("## State\nx\n## Next step\ndo Y in a.py:1\n")
+                p = self.cli("write", "--mode", mode)
+                self.assertIn(f"mode: {mode}", self.handoff())
+                self.assertEqual(len(p.stdout.splitlines()), 2, p.stdout)
+
+    def test_the_downgrade_reaches_the_register_and_the_trimmed_handoff(self):
+        # The register remembers the mode the session holds: with the requested
+        # one, a resume would deliver this handoff again.
+        sys.path.insert(0, str(REPO_ROOT))
+        from lib import document, storage
+        fat = "## State\n" + "a fairly long filler line\n" * 200
+        env = dict(clean_env(), BATON_SESSION_ID="s1")
+        for _ in range(3):
+            self.draft(fat)
+            p = subprocess.run(
+                [sys.executable, str(REPO_ROOT / "scripts" / "baton.py"), "write",
+                 "--mode", "continue", "--cwd", str(self.project)],
+                capture_output=True, text=True, env=env, timeout=60)
+        self.assertEqual(p.returncode, OK, p.stderr)
+        self.assertIn("trimmed by baton", self.handoff())
+        self.assertEqual(document.read_mode(self.handoff()), "memory")
+        self.assertTrue(storage.delivered_in(
+            storage.Paths(self.project), document.fingerprint(self.handoff()), "s1", "memory"))
+
+    def test_the_downgrade_survives_a_terminal_without_the_arrow(self):
         self.draft("## State\nx\n")
-        p = self.cli("write", "--mode", "continue")
-        self.assertEqual(p.returncode, INVALID)
-        self.assertIn("continue", p.stderr)
+        p = subprocess.run(
+            [sys.executable, str(REPO_ROOT / "scripts" / "baton.py"), "write",
+             "--mode", "continue", "--cwd", str(self.project)],
+            capture_output=True, timeout=60, env=dict(clean_env(), PYTHONIOENCODING="cp1252"))
+        self.assertEqual(p.returncode, OK, p.stderr)
+        self.assertNotIn(b"Traceback", p.stderr)
 
     def test_going_over_budget_is_exit_one(self):
         self.draft("## State\n" + "filler line\n" * 200)

@@ -4,7 +4,7 @@
 
 ***English** · [Español](README.es.md)*
 
-[![tests](https://img.shields.io/badge/tests-688-brightgreen)](tests/)
+[![tests](https://img.shields.io/badge/tests-701-brightgreen)](tests/)
 [![python](https://img.shields.io/badge/python-3%20stdlib-blue)](#requirements)
 [![licence](https://img.shields.io/badge/licence-MIT-lightgrey)](LICENSE)
 
@@ -93,7 +93,7 @@ flowchart TD
 | | `continue` | `memory` |
 |---|---|---|
 | When | A task is half done | Progress made, nothing to continue |
-| Requires `Next step` | Yes, the code enforces it | No |
+| Requires `Next step` | Yes, citing a file; without one the code writes `memory` | No |
 | The new session | Confirms and starts | Greets and **waits** |
 
 Waiting is not silence. Say *let's carry on* or *where were we* and a `memory`
@@ -897,7 +897,7 @@ The band and the panel need a Claude Code that loads mods (built against
 ./tests/run.sh
 ```
 
-688 tests on the stdlib's `unittest`: **no Claude Code, nothing to install**. The
+701 tests on the stdlib's `unittest`: **no Claude Code, nothing to install**. The
 hook tests invoke the script as a subprocess with JSON on stdin, exactly like the
 harness, because that is the only way to cover the real contract. Temporary
 projects are created under a path with a space and an accent, so the awkward case

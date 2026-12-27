@@ -68,9 +68,7 @@
     "empty_draft": "the draft is empty: write at least the State section",
     "loose_text": "there is loose text before the first section; all content must live inside a section",
     "unknown_section": "unknown section '{label}'. The valid ones are: {valid}",
-    "filler_section": "section '{label}' says nothing. If it does not apply, DELETE it entirely: baton does not write 'none' or 'N/A'",
-    "missing_required": "the required section '{label}' is missing",
-    "continue_needs_next": "continue mode requires '{label}': either you write what to resume, or the mode is memory"
+    "missing_required": "the required section '{label}' is missing or says nothing"
   },
   "index": {
     "tag": "baton-index",
@@ -99,6 +97,7 @@
   "cli": {
     "written": "baton: handoff written to {path}",
     "stats": "  mode {mode} - {lines}/{max_lines} lines, {chars}/{max_chars} characters (~{tokens} tokens)",
+    "downgraded": "  mode continue → memory: \"{label}\" names no file",
     "no_draft": "baton: no draft found at {path}.\nWrite ONLY the handoff body there (with Write) and repeat the command.",
     "invalid_mode": "baton: invalid mode '{mode}'. Use: {valid}",
     "invalid_draft": "baton: the draft does not meet the contract. Nothing has been written.",

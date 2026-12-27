@@ -4,7 +4,7 @@
 
 *[English](README.md) · **Español***
 
-[![tests](https://img.shields.io/badge/tests-688-brightgreen)](tests/)
+[![tests](https://img.shields.io/badge/tests-701-brightgreen)](tests/)
 [![python](https://img.shields.io/badge/python-3%20stdlib-blue)](#requisitos)
 [![licencia](https://img.shields.io/badge/licencia-MIT-lightgrey)](LICENSE)
 
@@ -94,7 +94,7 @@ flowchart TD
 | | `continue` | `memory` |
 |---|---|---|
 | Cuándo | Hay tarea a medias | Hay progreso, nada que continuar |
-| Exige `Siguiente paso` | Sí, el código lo verifica | No |
+| Exige `Siguiente paso` | Sí, y que cite un fichero; si no, el código escribe `memory` | No |
 | La sesión nueva | Confirma y empieza | Saluda y **espera** |
 
 Esperar no es callar. Dile *continuemos* o *en qué quedamos* y una sesión en
@@ -909,7 +909,7 @@ La franja y el panel necesitan un Claude Code que cargue mods (hecho sobre
 ./tests/run.sh
 ```
 
-688 tests con `unittest` de la stdlib: **sin Claude Code y sin instalar nada**. Los
+701 tests con `unittest` de la stdlib: **sin Claude Code y sin instalar nada**. Los
 de hooks invocan el script como subproceso con stdin JSON, igual que el harness,
 porque es la única forma de cubrir el contrato real. Los proyectos temporales se
 crean bajo una ruta con espacio y tilde, para que el caso raro sea el caso base.

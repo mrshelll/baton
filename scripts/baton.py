@@ -296,7 +296,7 @@ def cmd_write(args) -> int:
             if from_stdin:
                 _keep_draft(paths, raw, strings["cli"]["draft_copy"])
             return OVER_BUDGET
-        assemble = handoff.assembler(args.mode, root, strings)
+        assemble = handoff.assembler(built.mode, root, strings)
         final = _minimal_escape(parsed, strings, cfg, assemble, attempt)
 
     try:
@@ -308,7 +308,7 @@ def cmd_write(args) -> int:
         return ENVIRONMENT
     session = os.environ.get("BATON_SESSION_ID", "")
     storage.note_author(paths, session,
-                        document.fingerprint(final, strings["context_section"]), args.mode)
+                        document.fingerprint(final, strings["context_section"]), built.mode)
     # A compaction with no project loaded left its request at the root, whichever
     # project the handoff turned out to be for.
     storage.withdraw_request(storage.Paths(ctx.root), session)
@@ -316,8 +316,14 @@ def cmd_write(args) -> int:
     m = budget.measure(final)
     print(strings["cli"]["written"].format(path=paths.document))
     print(strings["cli"]["stats"].format(
-        mode=args.mode, lines=m.lines, max_lines=cfg["limits"]["lines"],
+        mode=built.mode, lines=m.lines, max_lines=cfg["limits"]["lines"],
         chars=m.characters, max_chars=cfg["limits"]["characters"], tokens=m.tokens))
+    if built.mode != args.mode:
+        line = strings["cli"]["downgraded"].format(label=strings["sections"]["next"])
+        # Already written: an arrow the terminal cannot encode (cp1252) must not
+        # turn this exit into a failure.
+        encoding = sys.stdout.encoding or "utf-8"
+        print(line.encode(encoding, "replace").decode(encoding))
     return OK
 
 

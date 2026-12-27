@@ -29,20 +29,25 @@ class TestValidate(unittest.TestCase):
         self.assertIn("Loose notes", joined)
         self.assertIn("Traps", joined)
 
-    def test_filler_is_rejected_in_every_shape(self):
-        for junk in ("none", "N/A", "-", "—", "nothing", "TBD", "not applicable"):
+    def test_an_optional_filler_section_is_dropped_in_every_shape(self):
+        # The empty one is filler too.
+        for junk in ("none", "N/A", "-", "—", "nothing", "TBD", "not applicable", ""):
             with self.subTest(junk=junk):
-                p = self.validate(f"## State\nx\n## Blockers\n{junk}\n")
-                self.assertFalse(p.valid, junk)
-                self.assertTrue(any("DELETE" in e for e in p.errors), p.errors)
+                p = self.validate(f"## State\nx\n## Blockers\n{junk}\n## Traps\ny\n")
+                self.assertTrue(p.valid, p.errors)
+                self.assertEqual(p.body, "## State\nx\n\n## Traps\ny\n")
+                self.assertNotIn("blockers", p.sections)
 
-    def test_empty_section_is_filler_too(self):
-        self.assertFalse(self.validate("## State\nx\n## Blockers\n\n").valid)
+    def test_a_filler_state_is_still_rejected(self):
+        for body in ("## State\nnone\n", "## State\n\n## Traps\ny\n", "## Blockers\nnone\n"):
+            with self.subTest(body=body):
+                p = self.validate(body)
+                self.assertFalse(p.valid)
+                self.assertEqual(len(p.errors), 1, p.errors)
+                self.assertIn("State", p.errors[0])
 
-    def test_continue_requires_next_step(self):
-        p = self.validate("## State\nx\n", mode="continue")
-        self.assertFalse(p.valid)
-        self.assertTrue(any("Next step" in e for e in p.errors), p.errors)
+    def test_filler_does_not_excuse_an_unknown_section(self):
+        self.assertFalse(self.validate("## State\nx\n## Loose notes\nnone\n").valid)
 
     def test_continue_with_next_step_is_valid(self):
         self.assertTrue(self.validate(
@@ -66,6 +71,40 @@ class TestValidate(unittest.TestCase):
         p = self.validate("---\nmode: continue\n---\n## State\nx\n")
         self.assertTrue(p.valid, p.errors)
         self.assertNotIn("mode:", p.body)
+
+
+class TestNamesAFile(unittest.TestCase):
+    """What makes a next step concrete enough to start on without asking."""
+
+    def check(self, expected, *texts):
+        for text in texts:
+            with self.subTest(text=text):
+                self.assertIs(document.names_a_file(text), expected)
+
+    def test_a_name_with_an_extension_or_a_line(self):
+        self.check(True, "do Y in a.py:1", "edit `src/pay.ts`", "fix Makefile:12",
+                   "fix pay.py.", "(see lib/a.py)", "**pay.py**", "[pay](src/pay.ts#L12)",
+                   "types/index.d.ts", "src\\pay.ts", "`Agentes IA/año.md`", "pay.py:3-9",
+                   "docs/v0.6.4.md", "v2.py")
+
+    def test_nothing_that_names_a_file(self):
+        self.check(False, "publish v0.6.4", "ask Miguel", "", "run it 1.5 times",
+                   "edit src/pay", "the `lib/` folder", "wait...then ask", "Makefile: 12 lines")
+
+    def test_version_numbers_are_not_files(self):
+        self.check(False, "0.6.4", "`v0.6.4`", "v0.6:3", "2.x", "Python3.x", "1.0.rc1",
+                   "1.0.0-beta.2", "opus 5.6", "`1.5`", "1.5s", "release/v0.6.4")
+
+    def test_abbreviations_are_not_files(self):
+        self.check(False, "a store, e.g. Redis", "i.e. ask", "p. ej. preguntar", "p.ej. esto",
+                   "at 9 a.m.", "a.k.a. baton", "U.S.A")
+
+    def test_times_and_digests_are_not_lines(self):
+        self.check(False, "at 10:30", "2026-12-26T10:30:05", "127.0.0.1:8080", "sha256:9f8e")
+
+    def test_a_weak_stem_needs_something_else_to_be_a_file(self):
+        self.check(False, "a.c", ".gitignore")
+        self.check(True, "a.c:3", "`a.c`", "src/a.c", "`.gitignore`", "~/.zshrc")
 
 
 class TestCompose(unittest.TestCase):

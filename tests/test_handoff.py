@@ -66,3 +66,23 @@ class TestHandoff(BaseCase):
         self.assertTrue(built.verdict.fits)
         self.assertFalse(self.paths.document.exists())
         self.assertFalse(self.paths.local.exists())
+
+    def test_continue_needs_a_file_in_the_next_step(self):
+        for tail in ("", "## Next step\nask Miguel\n", "## Next step\nTBD\n",
+                     "## Traps\nwatch out for a.py:1\n",
+                     "## Next step\nask Miguel\n## Traps\nb.py lies, a.py:1 does not\n"):
+            with self.subTest(tail=tail):
+                built = self.build("## State\nin a.py:1\n" + tail, mode="continue")
+                self.assertTrue(built.parsed.valid, built.parsed.errors)
+                self.assertEqual(built.mode, "memory")
+                self.assertEqual(document.read_mode(built.final), "memory")
+
+    def test_continue_with_a_file_stays(self):
+        built = self.build("## State\nx\n## Next step\ndo Y in a.py:1\n", mode="continue")
+        self.assertEqual(built.mode, "continue")
+        self.assertEqual(document.read_mode(built.final), "continue")
+
+    def test_memory_never_goes_up(self):
+        built = self.build("## State\nx\n## Next step\ndo Y in a.py:1\n")
+        self.assertEqual(built.mode, "memory")
+        self.assertEqual(document.read_mode(built.final), "memory")

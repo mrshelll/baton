@@ -20,10 +20,14 @@ class Built:
 
     When the draft is invalid there is nothing to compose: `final` is empty and
     `verdict` measures that emptiness, so read `parsed.valid` first.
+
+    `mode` is the one the document was composed in, which may not be the one
+    asked for.
     """
     final: str
     parsed: document.ParsedDraft
     verdict: budget.Verdict
+    mode: str
 
 
 def assembler(mode: str, root: Path, strings: dict):
@@ -45,7 +49,11 @@ def assembler(mode: str, root: Path, strings: dict):
 
 
 def build(body: str, mode: str, root: Path, cfg: dict, strings: dict) -> Built:
-    """Validate the draft, compose the document and measure it. Writes nothing."""
+    """Validate the draft, compose the document and measure it. Writes nothing.
+
+    `continue` sends the next session straight to work, so it takes a next step
+    that names a file. Without one the document is composed in `memory`.
+    """
     if mode not in document.MODES:
         parsed = document.ParsedDraft(False, errors=[strings["cli"]["invalid_mode"].format(
             mode=mode, valid=" or ".join(document.MODES))])
@@ -53,9 +61,12 @@ def build(body: str, mode: str, root: Path, cfg: dict, strings: dict) -> Built:
         parsed = document.validate_draft(body, mode=mode, strings=strings)
     if not parsed.valid:
         # No git for a draft that will not be written.
-        return Built("", parsed, budget.evaluate("", cfg["limits"]))
+        return Built("", parsed, budget.evaluate("", cfg["limits"]), mode)
+    _, next_step = parsed.sections.get("next", ("", ""))
+    if mode == "continue" and not document.names_a_file(next_step):
+        mode = document.SAFE_MODE
     final = assembler(mode, root, strings)(parsed.body)
-    return Built(final, parsed, budget.evaluate(final, cfg["limits"]))
+    return Built(final, parsed, budget.evaluate(final, cfg["limits"]), mode)
 
 
 def write_if_fits(paths: storage.Paths, built: Built, cfg: dict) -> str:

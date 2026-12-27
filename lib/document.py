@@ -134,6 +134,10 @@ def validate_draft(text, mode: str, strings: dict) -> ParsedDraft:
     They are two different questions and deserve different exit codes: "this
     does not fit" is fixed by trimming, "this is put together wrong" is fixed by
     changing its shape. Merging them makes the model try the wrong remedy.
+
+    An optional section that says nothing is dropped, not rejected: there is one
+    way to fix it and the code can do it. `mode` rejects nothing here: a
+    `continue` without a file to start on is `handoff.build`'s to settle.
     """
     errors = []
     body = _strip_frontmatter(text if isinstance(text, str) else "").strip()
@@ -158,16 +162,11 @@ def validate_draft(text, mode: str, strings: dict) -> ParsedDraft:
             continue
         slug, canonical = key
         if not content or normalize_label(content) in filler:
-            errors.append(strings["errors"]["filler_section"].format(label=canonical))
             continue
         sections[slug] = (canonical, content)
 
     if strings["required_section"] not in sections:
         errors.append(strings["errors"]["missing_required"].format(label=required))
-
-    if mode == "continue" and "next" not in sections:
-        errors.append(strings["errors"]["continue_needs_next"].format(
-            label=valid_sections["next"]))
 
     if errors:
         return ParsedDraft(False, errors=errors)
@@ -175,6 +174,44 @@ def validate_draft(text, mode: str, strings: dict) -> ParsedDraft:
     order = [s for s in valid_sections if s in sections]
     clean = "\n\n".join(f"## {sections[s][0]}\n{sections[s][1]}" for s in order)
     return ParsedDraft(True, body=clean + "\n", sections=sections)
+
+
+#: A word that may be a path, and the line number after it. `sha256:9f8e` has none.
+_RE_CITED = re.compile(r"([\w.@~+/\\-]+)(:\d+(?!\w))?")
+_RE_EXTENSION = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
+
+#: `v0.6`, `2.x`, `1.0.rc1`: some look like a name with an extension.
+_RE_RELEASE = re.compile(
+    r".*\d\.x|v?\d+(?:\.\d+)*(?:[.-]?(?:a|b|rc|alpha|beta|dev|post|pre)[.\d]*)?", re.IGNORECASE)
+
+
+def names_a_file(text: str) -> bool:
+    """True when `text` cites a file: a name with an extension, or one followed
+    by `:line`.
+
+    Generous on purpose, so a domain or `os.path` counts: a miss takes the mode
+    away from a handoff that earned it, a false hit only leaves it as asked.
+    """
+    # Odd pieces are the ones between backticks.
+    return any(_is_file(path, bool(line), quoted=i % 2 == 1)
+               for i, piece in enumerate(text.split("`"))
+               for path, line in _RE_CITED.findall(piece))
+
+
+def _is_file(path: str, line: bool, quoted: bool) -> bool:
+    *folders, name = re.split(r"[/\\]", path)
+    name = name.rstrip(".")  # the end of the sentence
+    if _RE_RELEASE.fullmatch(name):
+        return False
+    stem, dot, extension = name.rpartition(".")
+    if dot and not stem.endswith(".") and _RE_EXTENSION.fullmatch(extension):
+        # `e.g`, `a.k.a` and `.NET` have the shape of `a.c` and `.env`: with
+        # nothing but single letters before the dot, something else has to say
+        # it is a file.
+        return (any(len(part) > 1 for part in stem.split("."))
+                or line or quoted or bool(folders))
+    # `Makefile:12`, but not the `10:30` of a time nor a bare `a:1`.
+    return line and re.match(r"[^\W\d]\w", name) is not None
 
 
 def compose(body, mode, date, branch, commit, context, strings) -> str:

@@ -451,6 +451,14 @@ class TestPostCompactWritesTheBlock(BlockCase):
         self.assertIn("handoff written from compaction", result)
         self.assertIn("continue", result)
 
+    def test_a_filler_section_in_the_block_does_not_cost_the_handoff(self):
+        self.note()
+        self.post(self.summary(body="## State\nhalf done\n## Blockers\nnone\n"))
+        text = self.paths.document.read_text(encoding="utf-8")
+        self.assertIn("half done", text)
+        self.assertNotIn("Blockers", text)
+        self.assertFalse(self.armed())
+
     def test_in_spanish_the_notice_is_spanish(self):
         self.config({"language": "es"})
         self.note()
