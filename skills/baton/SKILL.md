@@ -87,11 +87,12 @@ By exit code:
 
 - **0, written.** baton shows the receipt: add nothing. With `--keep-going`, go on with what was
   asked. If the turn goes on without it, one line at most and stop.
-- **1, does not fit.** Trim and send the whole body again with the same command. After two rejections
-  **do not rewrite shorter: delete a whole section**. Shortening sentences does not save 27 lines;
-  deleting `Traps` does.
-- **2, wrong structure.** `Read` the saved draft, fix what the error says with `Edit`, and repeat
-  `write` without `--draft -` or the heredoc. Do not trim.
+- **1, does not fit.** Trim and send the whole body again with the command above, `--draft -` and
+  heredoc included. After two rejections **do not rewrite shorter: delete a whole section**.
+  Shortening sentences does not save 27 lines; deleting `Traps` does.
+- **2, wrong structure.** If the message gives the draft's path, `Read` it, fix what the error says
+  with `Edit`, and repeat `write` without `--draft -` or the heredoc. If it gives none, send the body
+  again with the command above. Do not trim.
 - **3, environment.** Stop and tell the user; do not retry. The body is safe if the message says so.
 
 ## Which project

@@ -435,6 +435,47 @@ class TestWriteFromStdin(Base):
         self.assertIn("fixed", self.handoff())
         self.assertFalse(self.draft_path.exists())
 
+    def test_a_rejection_for_size_after_a_fixed_draft_takes_a_new_body(self):
+        # Exit 2, the draft fixed in place, exit 1: "the same command" would be the
+        # one that reads the file, and write the old body whatever came with it.
+        self.cli("write", "--mode", "memory", "--draft", "-", stdin="## Traps\nold\n")
+        self.draft("## State\n" + "an old line\n" * 200)
+        p = self.cli("write", "--mode", "memory")
+        self.assertEqual(p.returncode, OVER_BUDGET, p.stderr)
+        self.assertIn("--draft -", p.stderr)
+        self.assertNotIn("draft.md", p.stderr)
+        p = self.cli("write", "--mode", "memory", "--draft", "-", stdin="## State\nthe new body\n")
+        self.assertEqual(p.returncode, OK, p.stderr)
+        self.assertIn("the new body", self.handoff())
+        self.assertNotIn("old", self.handoff())
+        self.assertFalse(self.draft_path.exists())
+
+    def test_every_rejection_for_size_asks_for_the_whole_body(self):
+        sys.path.insert(0, str(REPO_ROOT))
+        from lib import output
+        for language in ("en", "es"):
+            strings = output.load_strings(language)
+            for text in (strings["budget"]["how_to_trim"], strings["cli"]["draft_copy"]):
+                with self.subTest(language=language, text=text):
+                    self.assertIn("--draft -", text)
+
+    def test_a_refusal_that_saved_nothing_points_at_no_older_draft(self):
+        older = "## State\nan older, rejected one\n"
+        self.draft(older)
+        for mode, body in (("whatever", "## State\nx\n"), ("memory", " \n")):
+            with self.subTest(mode=mode):
+                p = self.cli("write", "--mode", mode, "--draft", "-", stdin=body)
+                self.assertEqual(p.returncode, INVALID)
+                self.assertNotIn("draft.md", p.stderr)
+                self.assertIn("--draft -", p.stderr, "it says how to send the body again")
+                self.assertEqual(self.draft_path.read_text(encoding="utf-8"), older)
+
+    def test_a_saved_draft_still_wrong_is_named_again(self):
+        self.draft("## Traps\nX\n")
+        p = self.cli("write", "--mode", "memory")
+        self.assertEqual(p.returncode, INVALID)
+        self.assertIn(str(self.draft_path), p.stderr)
+
     def test_a_success_leaves_no_stale_draft(self):
         self.draft("## State\nan older, rejected one\n")
         p = self.cli("write", "--mode", "memory", "--draft", "-", stdin="## State\nnew\n")

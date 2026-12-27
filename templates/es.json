@@ -63,7 +63,7 @@
     "over": "{n} de más",
     "per_section": "Líneas por sección:",
     "worst": "  <-- la más gorda",
-    "how_to_trim": "Cómo recortar (en este orden, no negocies con el presupuesto):\n  1. BORRA ENTERA la sección que menos ayude a arrancar la próxima sesión.\n     Criterio: si se recupera leyendo el código en 30 s, fuera.\n  2. Una decisión = UNA línea: \"decisión -- por qué\". Sin párrafos.\n  3. Corta lo que sobra; no acortes por igual lo que importa.\n  4. Reescribe el borrador ENTERO, sin parchearlo, y repite el comando.",
+    "how_to_trim": "Cómo recortar (en este orden, no negocies con el presupuesto):\n  1. BORRA ENTERA la sección que menos ayude a arrancar la próxima sesión.\n     Criterio: si se recupera leyendo el código en 30 s, fuera.\n  2. Una decisión = UNA línea: \"decisión -- por qué\". Sin párrafos.\n  3. Corta lo que sobra; no acortes por igual lo que importa.\n  4. Vuelve a enviar el cuerpo recortado ENTERO en el propio comando, con --draft - y un heredoc.",
     "attempt": "Intento {attempt} de {maximum}. Al último baton escribe un traspaso mínimo y lo declara."
   },
   "errors": {
@@ -104,8 +104,9 @@
     "no_draft": "baton: no encuentro el borrador en {path}.\nEnvía el cuerpo en el propio comando, con --draft - y un heredoc.",
     "invalid_mode": "baton: modo inválido '{mode}'. Usa: {valid}",
     "invalid_draft": "baton: el borrador no cumple el contrato. No se ha escrito nada.",
-    "draft_kept": "baton: este borrador queda guardado en {path}. Corrígelo ahí y repite el comando sin --draft.",
-    "draft_copy": "baton: vuelve a enviar el cuerpo recortado entero con el mismo comando. {path} es solo una copia de este.",
+    "draft_kept": "baton: este borrador queda guardado en {path}. Corrígelo ahí y repite el comando sin --draft y sin cuerpo.",
+    "draft_unsaved": "baton: este cuerpo no se ha guardado. Vuelve a enviarlo entero, con --draft - y un heredoc.",
+    "draft_copy": "baton: vuelve a enviar el cuerpo recortado entero con --draft -. {path} es solo una copia de este.",
     "draft_safe": "baton: el cuerpo está a salvo en {path}. Cuando se resuelva la causa, repite el comando sin --draft.",
     "which_project": "baton: esta raíz tiene proyectos propios y ninguno está activo en esta sesión, así que nada en disco dice de quién es este traspaso. Pregúntale al USUARIO en UNA línea: uno de los proyectos de abajo, la raíz misma (`.`), o una carpeta que todavía no tenga traspaso (basta su nombre). Y repite este comando con --project. Nunca le pidas que escriba él la bandera; se la pasas tú.",
     "which_target": "baton: la sesión está en `{here}`, bajo la raíz `{root}`, y ninguno tiene traspaso todavía. Es una decisión de una sola vez sobre dónde vivirá el traspaso de este proyecto. Pregúntale al USUARIO en UNA línea -- esta carpeta o la raíz -- y repite este comando con --project, pasando `{here}` o `.`. Nunca le pidas que escriba él la bandera; se la pasas tú.",

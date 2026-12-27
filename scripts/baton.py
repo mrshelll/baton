@@ -271,20 +271,21 @@ def _read_stdin() -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
-def _keep_draft(paths: storage.Paths, body: str, note: str) -> None:
+def _keep_draft(paths: storage.Paths, body: str, note: str) -> bool:
     """Save a stdin draft that was not written, so it does not live only in the
     command that sent it. `note`, what to do with it after this exit, goes to
     stderr only once it is true; failing to save changes nothing about the
-    failure. An empty body is not worth a `.baton/` folder."""
+    failure. An empty body is not worth a `.baton/` folder. True when saved."""
     if not body.strip():
-        return
+        return False
     try:
         paths.ensure_local()
         # Bytes: text mode would translate the line endings on Windows.
         paths.draft.write_bytes(body.encode("utf-8"))
     except OSError:
-        return
+        return False
     print(note.format(path=paths.draft), file=sys.stderr)
+    return True
 
 
 def cmd_write(args) -> int:
@@ -293,12 +294,14 @@ def cmd_write(args) -> int:
     if code:
         return code
     root, cfg, paths, strings = ctx.target.path, ctx.cfg, ctx.paths, ctx.strings
+    from_stdin = args.draft == "-"
     if args.mode not in document.MODES:
         print(strings["cli"]["invalid_mode"].format(
             mode=args.mode, valid=" or ".join(document.MODES)), file=sys.stderr)
+        if from_stdin:
+            print(strings["cli"]["draft_unsaved"], file=sys.stderr)
         return INVALID
 
-    from_stdin = args.draft == "-"
     if from_stdin:
         raw = _read_stdin()
     else:
@@ -316,8 +319,13 @@ def cmd_write(args) -> int:
         print(strings["cli"]["invalid_draft"], file=sys.stderr)
         for e in parsed.errors:
             print(f"  - {e}", file=sys.stderr)
+        # Fixing the saved draft is only right when it holds this body: one left
+        # by an earlier rejection would be written in its place.
         if from_stdin:
-            _keep_draft(paths, raw, strings["cli"]["draft_kept"])
+            if not _keep_draft(paths, raw, strings["cli"]["draft_kept"]):
+                print(strings["cli"]["draft_unsaved"], file=sys.stderr)
+        elif not args.draft:
+            print(strings["cli"]["draft_kept"].format(path=paths.draft), file=sys.stderr)
         return INVALID
 
     if not verdict.fits:
