@@ -53,7 +53,7 @@
 **Interfaces:**
 - Produces: `write --mode M --draft -` lee el cuerpo de stdin en UTF-8. Con salida 1 o 2 guarda el cuerpo en `paths.draft`; un cuerpo vacío no se guarda y sale con 2.
 
-- [ ] **Step 1: Pruebas que fallan**
+- [x] **Step 1: Pruebas que fallan**
 
 ```python
 def test_the_body_comes_through_stdin_untouched(self):
@@ -76,9 +76,9 @@ def test_an_empty_stdin_is_a_structure_error(self):
     self.assertFalse((self.project / ".baton").exists())
 ```
 
-- [ ] **Step 2: Ejecutarlas y verlas fallar.** `python3 -m unittest tests.test_cli -v`
-- [ ] **Step 3: Implementar.** La línea de `context` pasa a `draft: saved to {paths.draft} only if it is rejected`. Mensaje nuevo `cli.draft_kept` con `{path}`, en las dos plantillas.
-- [ ] **Step 4: Verlas pasar y commit** `feat: write recibe el cuerpo por la entrada estándar`
+- [x] **Step 2: Ejecutarlas y verlas fallar.** `python3 -m unittest tests.test_cli -v`
+- [x] **Step 3: Implementar.** La línea de `context` pasa a `draft: saved to {paths.draft} only if it is rejected`. Mensaje nuevo `cli.draft_kept` con `{path}`, en las dos plantillas.
+- [x] **Step 4: Verlas pasar y commit** `feat: write recibe el cuerpo por la entrada estándar`
 
 ### Task 3: Reglas que arreglan en vez de rechazar
 
@@ -90,7 +90,7 @@ def test_an_empty_stdin_is_a_structure_error(self):
 - Produces: `document.names_a_file(text: str) -> bool`; `Built.mode: str`, el modo con el que se compuso el documento.
 - `cmd_write` usa `built.mode` en el escape mínimo, en `note_author` y en el recibo.
 
-- [ ] **Step 1: Pruebas que fallan**
+- [x] **Step 1: Pruebas que fallan**
 
 ```python
 def test_names_a_file(self):
@@ -117,9 +117,9 @@ def test_continue_without_a_file_is_written_as_memory(self):
         self.assertIn("memory", p.stdout)
 ```
 
-- [ ] **Step 2: Verlas fallar.**
-- [ ] **Step 3: Implementar.** Cuenta como fichero: un nombre con extensión que empieza por letra, o un nombre seguido de `:número`. La bajada de modo ocurre en `handoff.build`. Texto nuevo `cli.downgraded`, en es: `  modo continue → memory: «{label}» no cita ningún fichero`. Se retira `errors.continue_needs_next` y se cambian las pruebas que exigían esos dos rechazos.
-- [ ] **Step 4: Suite completa y commit** `feat: baton arregla lo que antes rechazaba`
+- [x] **Step 2: Verlas fallar.**
+- [x] **Step 3: Implementar.** Cuenta como fichero: un nombre con extensión que empieza por letra, o un nombre seguido de `:número`. La bajada de modo ocurre en `handoff.build`. Texto nuevo `cli.downgraded`, en es: `  modo continue → memory: «{label}» no cita ningún fichero`. Se retira `errors.continue_needs_next` y se cambian las pruebas que exigían esos dos rechazos.
+- [x] **Step 4: Suite completa y commit** `feat: baton arregla lo que antes rechazaba`
 
 ### Task 4: El código cierra el turno
 
@@ -132,16 +132,16 @@ def test_continue_without_a_file_is_written_as_memory(self):
 - Produces: `write --keep-going`, que no deja marca.
 - La marca va en `storage.Paths(ctx.root)`, la raíz de la sesión, aunque el traspaso sea de un subproyecto.
 
-- [ ] **Step 1: Pruebas que fallan**, con el hook y el CLI reales:
+- [x] **Step 1: Pruebas que fallan**, con el hook y el CLI reales:
   - `test_a_written_handoff_ends_the_turn`: `write` con `BATON_SESSION_ID=s1`; `tool-batch` de `s1` devuelve `continue` igual a `False`, y `stopReason` contiene la ruta y `/clear`. Un segundo `tool-batch` devuelve `{}`.
   - `test_another_session_is_not_cut`: `tool-batch` de `s2` no trae `continue`, y el siguiente de `s1` sí.
   - `test_keep_going_does_not_end_the_turn`, `test_without_a_session_id_nothing_is_marked` y `test_a_rejected_draft_does_not_end_the_turn`: sin `continue`.
   - `test_a_stale_mark_is_ignored`: marca de hace 61 s, `take_close` devuelve `""`.
   - `test_it_ends_the_turn_with_the_window_trigger_off`: `context_window.enabled: false` y aun así cierra.
   - `test_a_sub_project_handoff_ends_the_turn`: `write --project sub` y cierre desde la raíz.
-- [ ] **Step 2: Verlas fallar.**
-- [ ] **Step 3: Implementar.** `_tool_batch` consulta la marca después del filtro de `agent_id` y antes del filtro de `context_window`. `stopReason` une las líneas del recibo y `auto_handoff.ready`.
-- [ ] **Step 4: Suite completa y commit** `feat: escribir el traspaso termina el turno`
+- [x] **Step 2: Verlas fallar.**
+- [x] **Step 3: Implementar.** `_tool_batch` consulta la marca después del filtro de `agent_id` y antes del filtro de `context_window`. `stopReason` une las líneas del recibo y `auto_handoff.ready`.
+- [x] **Step 4: Suite completa y commit** `feat: escribir el traspaso termina el turno`
 
 ### Task 5: Señalar las rutas que ya no existen
 
@@ -152,7 +152,7 @@ def test_continue_without_a_file_is_written_as_memory(self):
 **Interfaces:**
 - Produces: `document.cited_paths(body: str) -> list[str]`; `gitinfo.missing_paths(root, cited: list[str]) -> list[str]`; `gitinfo.missing_notice(root, body: str, strings) -> str`, `""` si no falta ninguna.
 
-- [ ] **Step 1: Pruebas que fallan**
+- [x] **Step 1: Pruebas que fallan**
 
 ```python
 def test_cited_paths(self):
@@ -163,9 +163,9 @@ def test_cited_paths(self):
 
   - `test_missing_paths`: con `hooks/mod/band.tsx` en el repo, `mod/band.tsx` no falta (sufijo de un fichero de git) y `mod/gone.tsx` sí. Sin git solo se comprueba el disco.
   - `test_the_delivery_names_the_missing_paths`: el `additionalContext` nombra `lib/gone.py`; si no falta nada, no aparece el aviso.
-- [ ] **Step 2: Verlas fallar.**
-- [ ] **Step 3: Implementar.** Solo cuenta lo que va entre comillas invertidas, con `/`, extensión en el último tramo y sin espacios, comodines ni `://`. El sufijo se busca en `git ls-files --cached --others --exclude-standard`, con el límite de tiempo de `_git`, y solo si algo falta en disco. Máximo 5 rutas. Texto `freshness.missing_paths`, en es: `[baton] Rutas citadas que ya no existen: {paths}. Búscalas antes de fiarte de lo que diga de ellas.` Se añade a `freshness_notice` al llamar a `output.wrap`, sin activar `stale` en el recibo.
-- [ ] **Step 4: Suite completa y commit** `feat: la entrega señala las rutas que ya no existen`
+- [x] **Step 2: Verlas fallar.**
+- [x] **Step 3: Implementar.** Solo cuenta lo que va entre comillas invertidas, con `/`, extensión en el último tramo y sin espacios, comodines ni `://`. El sufijo se busca en `git ls-files --cached --others --exclude-standard`, con el límite de tiempo de `_git`, y solo si algo falta en disco. Máximo 5 rutas. Texto `freshness.missing_paths`, en es: `[baton] Rutas citadas que ya no existen: {paths}. Búscalas antes de fiarte de lo que diga de ellas.` Se añade a `freshness_notice` al llamar a `output.wrap`, sin activar `stale` en el recibo.
+- [x] **Step 4: Suite completa y commit** `feat: la entrega señala las rutas que ya no existen`
 
 ### Task 6: Registrar cuánto tarda cada escritura
 
@@ -176,14 +176,14 @@ def test_cited_paths(self):
 **Interfaces:**
 - Produces: `Paths.started` (`.baton/local/started.json`); entrada del registro con `event="write"`, `result="written: memory, 48 lines, 3721 characters"` y `seconds` (entero, o ausente si no se sabe).
 
-- [ ] **Step 1: Pruebas que fallan**
+- [x] **Step 1: Pruebas que fallan**
   - `test_a_write_logs_its_duration`: con el proyecto ya activado, `context` y `write` dejan una entrada `write` con `seconds` mayor o igual que 0.
   - `test_context_creates_nothing_in_a_new_project`: tras `context`, `.baton` no existe.
   - `test_an_old_start_gives_no_duration`: inicio de hace más de 30 minutos, entrada sin `seconds`.
   - `test_doctor_does_not_take_a_write_for_a_hook`: con solo entradas `write` en el registro, `doctor` sigue culpando al reinicio.
-- [ ] **Step 2: Verlas fallar.**
-- [ ] **Step 3: Implementar.** `context` anota el inicio solo si el documento existe; `write` lo consume.
-- [ ] **Step 4: Suite completa y commit** `feat: el registro guarda cuánto tarda cada traspaso`
+- [x] **Step 2: Verlas fallar.**
+- [x] **Step 3: Implementar.** `context` anota el inicio solo si el documento existe; `write` lo consume.
+- [x] **Step 4: Suite completa y commit** `feat: el registro guarda cuánto tarda cada traspaso`
 
 ### Task 7: Una sola skill con el contexto incluido
 
@@ -196,26 +196,26 @@ def test_cited_paths(self):
 - Consumes: `write --draft -` (tarea 2), `--keep-going` (tarea 4).
 - Produces: `context --inject`: misma salida, errores incluidos en stdout, código 0 siempre.
 
-- [ ] **Step 1: Pruebas que fallan**
+- [x] **Step 1: Pruebas que fallan**
   - `test_inject_never_fails`: raíz con dos proyectos y ninguno activo; código 0, y stdout trae la pregunta y los candidatos. Con una configuración corrupta, código 0.
   - `test_the_skill_is_the_only_entry_point`: no existe `commands/baton.md`; `SKILL.md` contiene `context --inject`, `--draft -`, `<<'BATON_DRAFT'` y `$ARGUMENTS`.
-- [ ] **Step 2: Verlas fallar.**
-- [ ] **Step 3: Reescribir `SKILL.md`** (hoy 7.411 bytes; objetivo, 6.000 o menos):
+- [x] **Step 2: Verlas fallar.**
+- [x] **Step 3: Reescribir `SKILL.md`** (hoy 7.411 bytes; objetivo, 6.000 o menos):
   - Frontmatter actual más `argument-hint: "[optional note]"`, y la nota del usuario con `$ARGUMENTS`.
   - Paso 1: bloque inyectado; si no muestra la salida de baton, ejecutar `context`.
   - Paso 4: una sola orden Bash, `write --mode <memory|continue> --draft - <<'BATON_DRAFT'`. Sin `Write`.
   - Salida 2: corregir el borrador guardado con `Edit` y repetir `write` sin `--draft -`. Salida 1: reenviar el cuerpo entero.
   - `--keep-going` solo si el usuario pidió algo para después o la petición lo dice. Con salida 0 no hay nada que añadir.
   - Se conservan sin cambios los criterios de modo, la tabla de secciones, las preguntas literales al usuario, «What earns the budget» y las reglas sobre qué proyecto. Se quita lo que ya hace el código: la prohibición de relleno se queda en una frase.
-- [ ] **Step 4: Textos automáticos.** `ask`, `write` y el de `_stop` dicen que se cargue la skill `baton` y se siga, sin repetir los pasos. El de la compactación añade que se pase `--keep-going`.
-- [ ] **Step 5: Suite completa, `claude plugin validate .` y commit** `feat: /baton escribe el traspaso en una sola llamada`
+- [x] **Step 4: Textos automáticos.** `ask`, `write` y el de `_stop` dicen que se cargue la skill `baton` y se siga, sin repetir los pasos. El de la compactación añade que se pase `--keep-going`.
+- [x] **Step 5: Suite completa, `claude plugin validate .` y commit** `feat: /baton escribe el traspaso en una sola llamada`
 
 ### Task 8: Comprobar en vivo y preparar la 0.7.0
 
 **Files:**
 - Modify: `README.md`, `README.es.md`, `CHANGELOG.md`, `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`
 
-- [ ] **Step 1: Medir.** Tres `/baton` en sesiones reales con conversación larga. Anotar en el spec los segundos totales, los caracteres del cuerpo y las llamadas al modelo. Meta: mediana de 20 s o menos, una llamada y cuerpos comparables. Si no se cumple, decirlo con los números.
-- [ ] **Step 2: Comprobar** el botón «Escribir traspaso» del mod, una raíz con varios proyectos, y una petición tras compactar que retoma el trabajo.
-- [ ] **Step 3: Documentar** en los dos README el fin del turno, `--keep-going`, las rutas que faltan y la duración en el registro. Versión `0.7.0` en los dos JSON y entrada en el CHANGELOG.
-- [ ] **Step 4: Suite completa, `claude plugin test` y commit** `feat: baton 0.7.0, el traspaso en una sola llamada`. No publicar ni hacer push sin que Miguel lo pida.
+- [x] **Step 1: Medir.** Tres `/baton` en sesiones reales con conversación larga. Anotar en el spec los segundos totales, los caracteres del cuerpo y las llamadas al modelo. Meta: mediana de 20 s o menos, una llamada y cuerpos comparables. Si no se cumple, decirlo con los números.
+- [x] **Step 2: Comprobar** el botón «Escribir traspaso» del mod, una raíz con varios proyectos, y una petición tras compactar que retoma el trabajo.
+- [x] **Step 3: Documentar** en los dos README el fin del turno, `--keep-going`, las rutas que faltan y la duración en el registro. Versión `0.7.0` en los dos JSON y entrada en el CHANGELOG.
+- [x] **Step 4: Suite completa, `claude plugin test` y commit** `feat: baton 0.7.0, el traspaso en una sola llamada`. No publicar ni hacer push sin que Miguel lo pida.
