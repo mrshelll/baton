@@ -55,7 +55,8 @@ lo que hoy pide en prosa al modelo.
    así que `context --inject` sale siempre con 0 y deja el problema escrito. Si la inyección está
    desactivada, la skill dice que se ejecute la orden a mano.
 3. **Redactar y escribir en una orden.** `write --draft -` lee el cuerpo por la entrada estándar. Si
-   lo rechaza, lo guarda en `draft.md` para corregirlo sin repetirlo entero.
+   lo rechaza, lo guarda en `draft.md`: una estructura mala se corrige ahí sin repetir el cuerpo; si no
+   cupo, se envía entero ya recortado.
 4. **El código cierra el turno.** Tras escribir bien, `write` deja una marca para esa sesión y el hook
    `PostToolBatch`, que ya corre, la consume, muestra el recibo y termina el turno. No lo cierra con
    `--keep-going` (el usuario pidió algo más, o la petición viene de una compactación y hay que
@@ -76,6 +77,11 @@ lo que hoy pide en prosa al modelo.
   tiene que estar en el árbol del commit del traspaso. Un fichero que nunca se subió no se señala.
 - **`doctor` ignora las entradas de `write` en el registro.** Las usa como prueba de que los hooks
   corren, y `write` no es un hook.
+
+- **Un cuerpo en la entrada estándar nunca se ignora.** Sin `--draft`, `write` usa el que llegue por ahí
+  y solo a falta de él el borrador guardado. Lo detecta sin esperar.
+- **Un traspaso recortado no cierra el turno.** El recibo dice qué quedó fuera y el modelo se lo cuenta a
+  la persona.
 
 ## Riesgos
 

@@ -63,6 +63,8 @@ flowchart LR
 
 - **Una sola orden.** `/baton` llega con `context` ya ejecutado, el modelo envía
   el cuerpo a `write` en una sola llamada y el turno termina solo, con el recibo.
+  Lo termina `PostToolBatch`, así que los hooks de `Stop` (el aviso de «terminado» de
+  una terminal, por ejemplo) no corren en ese turno.
 - **Se reescribe entero, nunca se añade.** Un fichero, sin entradas apiladas.
 - **Presupuesto duro verificado por código**: 120 líneas / 6.000 caracteres,
   derivados hacia atrás desde el techo real del harness. Si no cabe, el comando
@@ -70,7 +72,8 @@ flowchart LR
   cortado miente. Al tercer intento fallido baton escribe él un traspaso mínimo,
   conserva la sección obligatoria y declara el recorte dentro del documento: un
   corte que lo dice vale más que un modelo dando vueltas sobre un presupuesto que
-  no consigue cumplir.
+  no consigue cumplir. El recibo nombra las secciones que quedaron fuera, y el modelo
+  te lo dice.
 - **Secciones opcionales de verdad.** Si no hay bloqueos, la sección *no existe*.
   Nada de «Bloqueos: ninguno»: los huecos son por donde engordan los demás.
 - **Los datos de git los pone el código**, no el modelo: rama, commit, ficheros sin
@@ -546,7 +549,9 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/baton.py" doctor    # por qué no funcion
 `context`, `write` y `load` completan la CLI, y quien los ejecuta es el skill:
 son los pasos de un `/baton`, no otra forma de usarlo. `write --keep-going`
 escribe sin terminar el turno, para cuando hay algo más que hacer después del
-traspaso.
+traspaso. `write` toma el cuerpo de la entrada estándar; solo si no llega ninguno
+escribe el borrador que un rechazo dejó en `.baton/local/draft.md`. En Windows, el
+cuerpo necesita `--draft -`.
 
 ## Cómo se ve un traspaso
 
@@ -890,9 +895,10 @@ Un hook que no dispara no da error: no da nada. Por eso hay cuatro capas:
    disparó»* de *«disparó y calló porque no había documento»*: idénticos desde
    fuera, con causas opuestas. La entrada de cada turno lleva el porcentaje de
    contexto. La única excepción es la comprobación tras cada lote de herramientas,
-   que solo escribe cuando habla: corre demasiado a menudo para registrarla siempre. También guarda una entrada
-   `write` por cada traspaso, con lo que tardó cuando baton lo sabe: esa no es de
-   un hook.
+   que solo escribe cuando habla: corre demasiado a menudo para registrarla siempre.
+   También guarda una entrada `write` por cada traspaso escrito con `/baton`, con lo
+   que tardó cuando baton lo sabe: esa no es de un hook. El que se escribe en una
+   compactación deja su entrada `post-compact`.
 3. **`doctor`** — comprueba hooks, `python3`, `git`, si el plugin está habilitado y
    si hay actividad reciente. Si no la hay, lista las causas por probabilidad,
    empezando por «instalaste sin reiniciar».

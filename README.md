@@ -63,7 +63,8 @@ flowchart LR
 
 - **One command.** `/baton` arrives with `context` already run, the model sends
   the body to `write` in a single call, and the turn ends by itself with the
-  receipt.
+  receipt. It ends from `PostToolBatch`, so `Stop` hooks (a terminal's "finished"
+  notice, for example) do not run for that turn.
 - **Rewritten whole, never appended to.** One file, no stacked entries.
 - **A hard budget enforced by code**: 120 lines / 6,000 characters, derived
   backwards from the harness's real ceiling. If it doesn't fit, the command
@@ -71,6 +72,7 @@ flowchart LR
   truncated handoff lies. On the third failed attempt baton writes a minimal
   handoff itself, keeping the required section and declaring the trim inside the
   document: a cut that says so beats a model looping on a budget it cannot meet.
+  The receipt names the sections left out, and the model tells you.
 - **Genuinely optional sections.** No blockers? The section *doesn't exist*. No
   "Blockers: none": empty sections are where the others put on weight.
 - **Git facts come from the code**, not the model: branch, commit, uncommitted
@@ -541,7 +543,9 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/baton.py" doctor    # why it isn't workin
 `context`, `write` and `load` complete the CLI, and the skill is what runs them:
 they are the steps of a `/baton`, not a second way to use it. `write
 --keep-going` writes without ending the turn, for when something else comes after
-the handoff.
+the handoff. `write` takes the body from stdin; only when none arrives does it write
+the draft a rejection left in `.baton/local/draft.md`. On Windows, a body needs
+`--draft -`.
 
 ## What a handoff looks like
 
@@ -879,8 +883,9 @@ A hook that doesn't fire gives no error: it gives nothing. Hence four layers:
    from outside, opposite causes. Every turn's entry carries the context
    percentage. The one exception is the check after each batch of tools, which
    writes only when it speaks: it runs too often to log every time. It also holds
-   a `write` entry per handoff, with how long it took when baton knows: that one
-   is not a hook's.
+   a `write` entry per handoff written with `/baton`, with how long it took when
+   baton knows: that one is not a hook's. One written at a compaction leaves its
+   `post-compact` entry.
 3. **`doctor`** — checks hooks, `python3`, `git`, whether the plugin is enabled
    and whether there is recent activity. If there isn't, it lists causes by
    likelihood, starting with "you installed without restarting".

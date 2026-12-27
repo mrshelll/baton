@@ -7,8 +7,11 @@
   already run, the body goes to `write --draft -` in the same command, and the turn
   ends by itself showing the receipt. The calls around the text were what could go
   without touching it: three real conversations, replayed from just before their
-  `/baton`, went from 17.7, 21.3 and 33.6 s to 9.5, 15.6 and 17.3 s, with bodies of
-  similar size.
+  `/baton`, went from 17.7, 21.3 and 33.6 s to 9.5, 15.6 and 17.3 s. Their bodies
+  went from 2,568, 3,225 and 3,075 characters to 2,071, 3,640 and 3,313.
+- **`Stop` hooks do not run for the turn that writes the handoff.** It ends from
+  `PostToolBatch`. If one of yours runs on `Stop`, a terminal's "finished" notice for
+  example, it stays quiet that time.
 - **`commands/baton.md` is gone.** It only sent the model on to the skill. The skill
   is now the only entry point, and `/baton` and `/baton:baton` work as before.
 - **baton repairs what it used to reject.** An optional section that says nothing is
@@ -21,17 +24,27 @@
 ### Added
 - **The delivery names the files that are gone.** Those the handoff cites that were
   in its commit and are not on disk now, so the next session does not trust what it
-  says about them.
-- **Each write is logged.** Its mode, size and seconds since `context`, so how long a
-  handoff takes can be read later; the first one of a project has no time. `doctor`
-  does not take those entries for a hook that ran.
+  says about them. It names five and says how many more there are.
+- **`write` takes the body from stdin**, with `--draft -` or when one arrives there
+  and no draft is named. Only without a body does it write the saved draft, so an
+  older one does not go out in place of the one just sent. On Windows it takes the
+  flag.
+- **Each handoff written with `/baton` is logged.** A `write` entry with its mode, size
+  and seconds since `context`, so how long a handoff takes can be read later; the
+  first one of a project has no time. One written at a compaction leaves its
+  `post-compact` entry instead. `doctor` does not take `write` entries for a hook that
+  ran.
 - **`write --keep-going`**, for when something else comes after the handoff, since
   writing one now ends the turn. The request after a compaction uses it.
 
 ### Fixed
-- **A handoff trimmed on the third attempt is always `memory`.** It has lost its next
-  step.
-- **A body refused or not written is kept in `draft.md`**, so it is not typed again.
+- **A handoff trimmed on the third attempt says so in the receipt.** How many lines of
+  the required section are left and which sections were dropped, by name. The turn
+  does not end there, so the model tells you. It is always `memory`: it has lost its
+  next step.
+- **A body refused or not written is kept in `draft.md`.** If its structure was wrong,
+  it is fixed there without sending it again; if it did not fit, the trimmed one is
+  sent whole.
 - **A delivery is recorded once it is ready, not before.** A hook cut short would
   leave a session on record as holding a handoff it never got.
 
