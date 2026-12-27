@@ -138,7 +138,7 @@ def cmd_context(args) -> int:
     out = [
         f"project: {root}",
         f"document: {paths.document}",
-        f"draft: write ONLY the body into {paths.draft}",
+        f"draft: saved to {paths.draft} only if it is rejected",
         f"budget: {limits['lines']} lines / {limits['characters']} characters (whole document)",
         "valid sections: " + ", ".join(strings["sections"].values()),
         f"required: {strings['sections'][strings['required_section']]}"
@@ -230,6 +230,30 @@ def _minimal_escape(parsed, strings, cfg, assemble, attempts):
     return assemble(f"## {canonical}\n{trimmed.rstrip()}\n\n{marker}\n")
 
 
+def _read_stdin() -> str:
+    """The draft piped into `write --draft -`. UTF-8 whatever the locale says,
+    and with the same line endings a draft read from a file ends up with."""
+    if sys.stdin is None:  # started with stdin closed
+        return ""
+    text = sys.stdin.buffer.read().decode("utf-8", errors="replace")
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _keep_draft(paths: storage.Paths, body: str, strings: dict) -> None:
+    """Save a rejected stdin draft, so fixing it does not mean sending it all
+    again. Said on stderr only once it is true; failing to save changes nothing
+    about the rejection. An empty body is not worth a `.baton/` folder."""
+    if not body.strip():
+        return
+    try:
+        paths.ensure_local()
+        # Bytes: text mode would translate the line endings on Windows.
+        paths.draft.write_bytes(body.encode("utf-8"))
+    except OSError:
+        return
+    print(strings["cli"]["draft_kept"].format(path=paths.draft), file=sys.stderr)
+
+
 def cmd_write(args) -> int:
     """Validate, measure, compose and write. The model NEVER writes the file."""
     ctx, code = _resolve(args, allow_new=True)
@@ -241,12 +265,16 @@ def cmd_write(args) -> int:
             mode=args.mode, valid=" or ".join(document.MODES)), file=sys.stderr)
         return INVALID
 
-    draft_path = Path(args.draft) if args.draft else paths.draft
-    try:
-        raw = draft_path.read_text(encoding="utf-8")
-    except OSError:
-        print(strings["cli"]["no_draft"].format(path=draft_path), file=sys.stderr)
-        return INVALID
+    from_stdin = args.draft == "-"
+    if from_stdin:
+        raw = _read_stdin()
+    else:
+        draft_path = Path(args.draft) if args.draft else paths.draft
+        try:
+            raw = draft_path.read_text(encoding="utf-8")
+        except OSError:
+            print(strings["cli"]["no_draft"].format(path=draft_path), file=sys.stderr)
+            return INVALID
 
     built = handoff.build(raw, args.mode, root, cfg, strings)
     final, parsed, verdict = built.final, built.parsed, built.verdict
@@ -254,6 +282,8 @@ def cmd_write(args) -> int:
         print(strings["cli"]["invalid_draft"], file=sys.stderr)
         for e in parsed.errors:
             print(f"  - {e}", file=sys.stderr)
+        if from_stdin:
+            _keep_draft(paths, raw, strings)
         return INVALID
 
     if not verdict.fits:
@@ -262,6 +292,8 @@ def cmd_write(args) -> int:
             _record_attempt(paths, attempt)
             print(budget.report(verdict, parsed.body, attempt, MAX_ATTEMPTS, strings,
                                 str(paths.document)), file=sys.stderr)
+            if from_stdin:
+                _keep_draft(paths, raw, strings)
             return OVER_BUDGET
         assemble = handoff.assembler(args.mode, root, strings)
         final = _minimal_escape(parsed, strings, cfg, assemble, attempt)
@@ -700,7 +732,8 @@ def main(argv=None) -> int:
     write.add_argument("--mode", required=True,
                        help="continue (a task is half done) or memory (context only)")
     write.add_argument("--draft", default=None,
-                       help="draft path (defaults to .baton/local/draft.md)")
+                       help="draft path, or - to read it from stdin "
+                            "(defaults to .baton/local/draft.md)")
     show = with_cwd("show", "the current handoff and what injecting it costs", cmd_show)
     show.add_argument("--full", action="store_true", help="also print the whole document")
     load = with_cwd("load", "deliver a project's handoff and make it active", cmd_load,

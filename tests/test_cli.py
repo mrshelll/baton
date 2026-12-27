@@ -1,8 +1,10 @@
 """The CLI: exit codes are the protocol with the model."""
+import os
+import subprocess
 import sys
 import unittest
 
-from tests.helpers import REPO_ROOT, BaseCase
+from tests.helpers import REPO_ROOT, BaseCase, clean_env
 
 OK, OVER_BUDGET, INVALID, ENVIRONMENT = 0, 1, 2, 3
 
@@ -26,8 +28,10 @@ class TestContext(Base):
                              "the context cannot eat the budget it protects")
         self.assertIn("branch", p.stdout)
 
-    def test_says_where_to_write_the_draft(self):
-        self.assertIn("draft.md", self.cli("context").stdout)
+    def test_says_where_a_rejected_draft_is_saved(self):
+        draft = self.project / ".baton" / "local" / "draft.md"
+        self.assertIn(f"draft: saved to {draft} only if it is rejected",
+                      self.cli("context").stdout)
 
     def test_warns_about_the_missing_gitignore_line(self):
         self.init_git()
@@ -165,6 +169,101 @@ class TestWrite(Base):
         self.assertIn("## Estado", doc)
         self.assertIn("## Contexto", doc)
         self.assertIn("mode: memory", doc, "the mode enum stays English in every language")
+
+
+class TestWriteFromStdin(Base):
+    """`--draft -`: the body travels in the same command that writes it."""
+
+    def setUp(self):
+        super().setUp()
+        self.draft_path = self.project / ".baton" / "local" / "draft.md"
+
+    def test_the_body_comes_through_stdin_untouched(self):
+        body = "## State\nañadí `a.py:1` y $HOME sigue literal\n"
+        p = self.cli("write", "--mode", "memory", "--draft", "-", stdin=body)
+        self.assertEqual(p.returncode, OK, p.stderr)
+        self.assertIn("añadí `a.py:1` y $HOME sigue literal", self.handoff())
+
+    def test_a_rejected_stdin_body_is_kept_as_the_draft(self):
+        body = "## Traps\nwatch out for X\n"
+        p = self.cli("write", "--mode", "memory", "--draft", "-", stdin=body)
+        self.assertEqual(p.returncode, INVALID)
+        self.assertEqual(self.draft_path.read_text(encoding="utf-8"), body)
+        self.assertIn(str(self.draft_path), p.stderr)
+
+    def test_an_empty_stdin_is_a_structure_error(self):
+        for body in ("", " \n\n"):
+            with self.subTest(body=body):
+                p = self.cli("write", "--mode", "memory", "--draft", "-", stdin=body)
+                self.assertEqual(p.returncode, INVALID)
+                self.assertFalse((self.project / ".baton").exists())
+
+    def test_a_body_over_budget_is_kept_too(self):
+        body = "## State\n" + "filler line\n" * 200
+        p = self.cli("write", "--mode", "memory", "--draft", "-", stdin=body)
+        self.assertEqual(p.returncode, OVER_BUDGET, p.stderr)
+        self.assertIn("Attempt 1 of 3", p.stderr)
+        self.assertEqual(self.draft_path.read_text(encoding="utf-8"), body)
+        self.assertIn(str(self.draft_path), p.stderr)
+
+    def test_the_kept_draft_is_fixed_in_place_and_written_without_the_flag(self):
+        self.cli("write", "--mode", "memory", "--draft", "-", stdin="## Traps\nX\n")
+        self.draft("## State\nfixed\n## Traps\nX\n")
+        p = self.cli("write", "--mode", "memory")
+        self.assertEqual(p.returncode, OK, p.stderr)
+        self.assertIn("fixed", self.handoff())
+        self.assertFalse(self.draft_path.exists())
+
+    def test_a_success_leaves_no_stale_draft(self):
+        self.draft("## State\nan older, rejected one\n")
+        p = self.cli("write", "--mode", "memory", "--draft", "-", stdin="## State\nnew\n")
+        self.assertEqual(p.returncode, OK, p.stderr)
+        self.assertNotIn("older", self.handoff())
+        self.assertFalse(self.draft_path.exists())
+
+    def test_an_invalid_mode_keeps_no_draft(self):
+        p = self.cli("write", "--mode", "whatever", "--draft", "-", stdin="## State\nx\n")
+        self.assertEqual(p.returncode, INVALID)
+        self.assertIn("continue", p.stderr)
+        self.assertFalse((self.project / ".baton").exists())
+
+    def test_a_draft_that_cannot_be_kept_does_not_hide_the_rejection(self):
+        (self.project / ".baton").write_text("a file where the folder goes\n", encoding="utf-8")
+        for body, code, said in (("## Traps\nX\n", INVALID, "State"),
+                                 ("## State\n" + "x\n" * 300, OVER_BUDGET, "Attempt 1 of 3")):
+            with self.subTest(code=code):
+                p = self.cli("write", "--mode", "memory", "--draft", "-", stdin=body)
+                self.assertEqual(p.returncode, code, p.stderr)
+                self.assertIn(said, p.stderr)
+                self.assertNotIn("draft.md", p.stderr, "it promised a draft that is not there")
+
+    def test_the_body_is_utf8_whatever_the_locale_says(self):
+        p = subprocess.run(
+            [sys.executable, str(REPO_ROOT / "scripts" / "baton.py"), "write",
+             "--mode", "memory", "--draft", "-", "--cwd", str(self.project)],
+            input="## State\r\nañadí ".encode("utf-8") + b"\xff x\r\n",
+            capture_output=True, timeout=60,
+            env=dict(clean_env(), PYTHONIOENCODING="latin-1"))
+        self.assertEqual(p.returncode, OK, p.stderr)
+        self.assertIn("## State\nañadí \ufffd x\n".encode("utf-8"),
+                      (self.project / ".baton" / "HANDOFF.md").read_bytes())
+
+    def test_a_closed_stdin_is_an_empty_body(self):
+        p = subprocess.run(
+            [sys.executable, str(REPO_ROOT / "scripts" / "baton.py"), "write",
+             "--mode", "memory", "--draft", "-", "--cwd", str(self.project)],
+            capture_output=True, text=True, timeout=60, env=clean_env(),
+            preexec_fn=lambda: os.close(0))
+        self.assertEqual(p.returncode, INVALID, p.stderr)
+        self.assertNotIn("Traceback", p.stderr)
+
+    def test_a_draft_given_by_path_stays_where_it_is(self):
+        mine = self.project / "my draft.md"
+        mine.write_text("## Traps\nX\n", encoding="utf-8")
+        p = self.cli("write", "--mode", "memory", "--draft", str(mine))
+        self.assertEqual(p.returncode, INVALID)
+        self.assertFalse(self.draft_path.exists())
+        self.assertNotIn(str(self.draft_path), p.stderr)
 
 
 class TestShow(Base):

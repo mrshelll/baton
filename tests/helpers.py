@@ -110,11 +110,11 @@ class BaseCase(unittest.TestCase):
         base.update(extra)
         return base
 
-    def cli(self, *args):
+    def cli(self, *args, stdin=None):
         return subprocess.run(
             [sys.executable, str(REPO_ROOT / "scripts" / "baton.py"), *args,
              "--cwd", str(self.project)],
-            capture_output=True, text=True, env=clean_env(), timeout=60,
+            input=stdin, capture_output=True, text=True, env=clean_env(), timeout=60,
         )
 
     # -- transcripts -------------------------------------------------------
