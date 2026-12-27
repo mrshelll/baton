@@ -73,18 +73,24 @@ def _git_available_now() -> bool:
     return _git_available
 
 
-def _git(root, *args, timeout=TIMEOUT):
-    """Run git and return stdout, or None on any problem."""
+def _run(root, *args, timeout=TIMEOUT):
+    """Run git and return the finished process, whatever its exit code, or None
+    when it is missing or did not finish."""
     if not _git_available_now():
         return None
     try:
-        p = subprocess.run(
+        return subprocess.run(
             ("git", "-C", str(root)) + args,
             capture_output=True, timeout=timeout, check=False,
         )
     except Exception:
         return None
-    if p.returncode != 0:
+
+
+def _git(root, *args, timeout=TIMEOUT):
+    """Run git and return stdout, or None on any problem."""
+    p = _run(root, *args, timeout=timeout)
+    if p is None or p.returncode != 0:
         return None
     return p.stdout.decode("utf-8", errors="replace")
 
@@ -93,15 +99,8 @@ def ignores(root, path):
     """Whether git leaves `path` out, by whichever rule: a parent folder's or the
     person's global one count too. None when there is no telling: no repo, no
     git, or no answer in time. Never raises."""
-    if not _git_available_now():
-        return None
-    try:
-        p = subprocess.run(
-            ("git", "-C", str(root), "check-ignore", "-q", "--no-index", "--", str(path)),
-            capture_output=True, timeout=TIMEOUT, check=False)
-    except Exception:
-        return None
-    return {0: True, 1: False}.get(p.returncode)
+    p = _run(root, "check-ignore", "-q", "--no-index", "--", str(path))
+    return {0: True, 1: False}.get(p.returncode) if p else None
 
 
 def now_iso() -> str:
@@ -278,7 +277,7 @@ def _on_disk(root, path: str) -> bool:
     except (FileNotFoundError, NotADirectoryError):
         return False
     except (OSError, ValueError):
-        return True
+        pass
     return True
 
 
