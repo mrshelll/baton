@@ -839,6 +839,7 @@ class TestAWrittenHandoffEndsTheTurn(Base):
         super().setUp()
         self.enable()
         self.mark = storage.Paths(self.project).close_turn
+        self.shown = ""   # what the last `write` printed: what the model saw
 
     def write(self, *args, session="s1", body=BODY, cwd=None, env=None, code=0):
         environment = dict(clean_env(), **(env or {}))
@@ -849,11 +850,19 @@ class TestAWrittenHandoffEndsTheTurn(Base):
                            input=body, capture_output=True, text=True, env=environment,
                            cwd=str(cwd or self.project), timeout=60)
         self.assertEqual(p.returncode, code, p.stderr)
+        self.shown = p.stdout
         return p
 
+    @staticmethod
+    def call(response, name="Bash"):
+        return {"tool_name": name, "tool_input": {}, "tool_use_id": "toolu_01",
+                "tool_response": response}
+
     def batch(self, session="s1", env=None, **extra):
+        """The batch that ran the last `write`, unless `tool_calls` says otherwise."""
+        extra.setdefault("tool_calls", [self.call(self.shown)])
         rc, out, err = self.run_hook("tool-batch", self.payload(
-            "PostToolBatch", session_id=session, tool_calls=[], **extra), env=env)
+            "PostToolBatch", session_id=session, **extra), env=env)
         self.assertEqual(rc, 0, err)
         return out or {}   # the hook says {} by printing nothing
 
@@ -962,13 +971,69 @@ class TestAWrittenHandoffEndsTheTurn(Base):
         self.assertIs(out.get("continue"), False)
         self.assertFalse(self.mark.exists(), "nothing left to cut a later turn")
 
+    def test_the_mark_of_an_interrupted_turn_does_not_cut_the_next_one(self):
+        # Esc after the write and before its hook: the mark outlives the turn.
+        self.write()
+        self.assertEqual(self.batch(tool_calls=[self.call("On branch main")]), {})
+        self.assertFalse(self.mark.exists())
+        self.assertEqual(self.batch(), {}, "used up, whatever comes later")
+
+    def test_a_batch_that_did_not_write_is_not_cut(self):
+        # A background subagent shares the session's id: it wrote, and the
+        # session's own batch ended first.
+        self.write()
+        self.assertEqual(self.batch(tool_calls=[self.call("1\timport os", "Read"),
+                                                self.call("no matches", "Grep")]), {})
+
+    def test_a_discarded_mark_does_not_silence_the_early_warning(self):
+        transcript = str(self.transcript([self.identity("claude-sonnet-4-6"),
+                                          self.answer(124_000, model="claude-sonnet-4-6")]))
+        self.write()
+        out = self.batch(transcript_path=transcript, tool_calls=[self.call("On branch main")])
+        self.assertEqual(set(out), {"hookSpecificOutput"})
+
+    def test_the_write_among_parallel_calls_ends_the_turn(self):
+        self.write()
+        out = self.batch(tool_calls=[self.call("1\timport os", "Read"),
+                                     self.call("ready\n" + self.shown + "done"),
+                                     self.call("no matches", "Grep")])
+        self.assertIs(out.get("continue"), False)
+
+    def test_a_response_in_content_blocks_ends_the_turn(self):
+        self.write()
+        out = self.batch(tool_calls=[self.call([
+            {"type": "image", "source": {}}, {"type": "text", "text": self.shown}])])
+        self.assertIs(out.get("continue"), False)
+
+    def test_malformed_tool_calls_never_cut(self):
+        shown = self.write().stdout
+        for calls in (None, "text", shown, 7, True, {}, {"tool_response": shown}, [], [None],
+                      [shown], [7], [[shown]], [{}], [self.call(None)], [self.call(7)],
+                      [self.call({"text": shown})], [self.call([shown])], [self.call([None, 7])],
+                      [self.call([{"type": "text"}])],
+                      [self.call([{"type": "text", "text": None}])]):
+            with self.subTest(calls=calls):
+                self.write()
+                self.assertEqual(self.batch(tool_calls=calls), {})
+        self.write()
+        payload = self.payload("PostToolBatch", session_id="s1")
+        self.assertNotIn("tool_calls", payload)
+        rc, out, err = self.run_hook("tool-batch", payload)
+        self.assertEqual((rc, out), (0, None), err)
+
+    def test_a_mark_with_an_empty_first_line_does_not_cut(self):
+        # "" is in every text: it would prove nothing about this batch.
+        storage.mark_close(storage.Paths(self.project), "s1", "\nreceipt")
+        self.assertEqual(self.batch(tool_calls=[self.call("On branch main")]), {})
+
     def test_a_mark_that_cannot_be_left_does_not_fail_the_write(self):
         self.mark.mkdir(parents=True)
         self.write()
         self.assertNotIn("continue", self.batch())
 
     def test_what_reaches_the_terminal_is_clean(self):
-        storage.mark_close(storage.Paths(self.project), "s1", "one\x1b[31m\u202e\n  two")
+        self.shown = "one\x1b[31m\u202e\n  two"
+        storage.mark_close(storage.Paths(self.project), "s1", self.shown)
         self.assertEqual(self.batch()["stopReason"], "one[31m\n  two")
 
     def test_the_log_says_who_ended_the_turn(self):

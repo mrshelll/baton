@@ -607,6 +607,23 @@ def _stop(entry: dict, paths: storage.Paths, cfg, root, found) -> tuple[dict, st
     return payload, result
 
 
+def _batch_shows(entry: dict, line: str) -> bool:
+    """Whether some call of this batch answered with `line`: its `tool_response`
+    is what the model saw, a string or a list of content blocks. Anything else,
+    or an empty `line`, proves nothing and is a no. Never raises."""
+    calls = entry.get("tool_calls")
+    if not line or not isinstance(calls, list):
+        return False
+    for call in calls:
+        response = call.get("tool_response") if isinstance(call, dict) else None
+        blocks = response if isinstance(response, list) else [{"text": response}]
+        for block in blocks:
+            text = block.get("text") if isinstance(block, dict) else None
+            if isinstance(text, str) and line in text:
+                return True
+    return False
+
+
 def _tool_batch(entry: dict) -> dict:
     """End the turn that just wrote its handoff; else tell the model, once per
     session, to wrap up instead of starting anew.
@@ -619,18 +636,20 @@ def _tool_batch(entry: dict) -> dict:
     without ending.
 
     The turn ends only on the mark `baton.py write` left for this very session,
-    whatever the config says about the context window. A subagent's batch throws
-    that mark away instead: the handoff was its work, and the session's own turn
-    is still waiting for the result.
+    and only in the batch that ran it: the one showing the receipt's first line.
+    What the config says about the context window does not matter. Any other batch
+    throws the mark away: a subagent's, whose session is still waiting for the
+    result, or one of a later turn, after an interruption kept the write's own
+    batch from getting here.
     """
     root = storage.session_root(entry.get("cwd") or os.getcwd())
     local = storage.Paths(root)
-    receipt = output.sanitize(storage.take_close(local, entry.get("session_id") or ""))
+    receipt = storage.take_close(local, entry.get("session_id") or "")
     if entry.get("agent_id"):
         return {}
-    if receipt:
+    if _batch_shows(entry, receipt.split("\n", 1)[0]):
         storage.log_event(local, event="tool-batch", result="turn ended: handoff written")
-        return {"continue": False, "stopReason": receipt}
+        return {"continue": False, "stopReason": output.sanitize(receipt)}
     cfg = config.load(root)
     cw = cfg["context_window"]
     if not (cw["enabled"] and cw["watch_at"]):
