@@ -385,6 +385,13 @@ class TestTheGitignoreLine(Base):
                 self.ignore(line)
                 self.assertEqual(len(self.receipt()), 2)
 
+    def test_a_rule_for_some_of_the_files_does_not(self):
+        self.init_git()
+        for line in ("*.jsonl", ".baton/local/*.jsonl", "*.md", "*.json"):
+            with self.subTest(line=line):
+                self.ignore(line)
+                self.assertIn("`.baton/local/`", self.receipt()[-1])
+
     def test_a_sub_project_goes_by_the_rules_that_reach_it(self):
         self.init_git()
         (self.project / "sub").mkdir()

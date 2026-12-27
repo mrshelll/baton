@@ -388,7 +388,8 @@ def cmd_write(args) -> int:
         receipt.append(trimmed)  # explains the mode too: the next step is gone
     elif mode != args.mode:
         receipt.append(strings["cli"]["downgraded"].format(label=strings["sections"]["next"]))
-    if gitinfo.ignores(root, paths.log) is False:
+    # Any name will do: a real one, `log.jsonl`, may be out by a rule of its own.
+    if gitinfo.ignores(root, paths.local / "probe") is False:
         receipt.append(strings["cli"]["gitignore"].format(path=root / ".gitignore"))
 
     # The session's root as the hook will find it from here, asked again: the
