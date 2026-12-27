@@ -607,15 +607,22 @@ def _stop(entry: dict, paths: storage.Paths, cfg, root, found) -> tuple[dict, st
     return payload, result
 
 
+#: The tools that can run `baton.py write`.
+SHELL_TOOLS = ("Bash", "PowerShell")
+
+
 def _batch_shows(entry: dict, line: str) -> bool:
-    """Whether some call of this batch answered with `line`: its `tool_response`
-    is what the model saw, a string or a list of content blocks. Anything else,
-    or an empty `line`, proves nothing and is a no. Never raises."""
+    """Whether some shell command of this batch answered with `line`: its
+    `tool_response` is what the model saw, a string or a list of content blocks.
+    Anything else, or an empty `line`, proves nothing and is a no: a subagent's
+    report or a file may quote the line. Never raises."""
     calls = entry.get("tool_calls")
     if not line or not isinstance(calls, list):
         return False
     for call in calls:
-        response = call.get("tool_response") if isinstance(call, dict) else None
+        if not isinstance(call, dict) or call.get("tool_name") not in SHELL_TOOLS:
+            continue
+        response = call.get("tool_response")
         blocks = response if isinstance(response, list) else [{"text": response}]
         for block in blocks:
             text = block.get("text") if isinstance(block, dict) else None

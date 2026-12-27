@@ -928,9 +928,13 @@ class TestAWrittenHandoffEndsTheTurn(Base):
         self.assertNotIn("continue", self.batch(""))
 
     def test_a_rejected_draft_does_not_end_the_turn(self):
-        self.write(body="## Traps\nno state here\n", code=2)
-        self.write(body="## State\n" + "filler line\n" * 200, code=1)
-        self.assertNotIn("continue", self.batch())
+        for body, code in (("## Traps\nno state here\n", 2),
+                           ("## State\n" + "filler line\n" * 200, 1)):
+            with self.subTest(code=code):
+                self.write(body=body, code=code)
+                # The batch alone proves nothing: a rejection prints no receipt.
+                self.assertFalse(self.mark.exists())
+                self.assertNotIn("continue", self.batch())
 
     def test_it_ends_the_turn_with_the_window_trigger_off(self):
         self.configure(context_window={"enabled": False})
@@ -984,6 +988,20 @@ class TestAWrittenHandoffEndsTheTurn(Base):
         self.write()
         self.assertEqual(self.batch(tool_calls=[self.call("1\timport os", "Read"),
                                                 self.call("no matches", "Grep")]), {})
+
+    def test_only_a_shell_shows_the_receipt(self):
+        # The report of a subagent, or a file, may quote the line.
+        for name in ("Agent", "Read", "", None, ["Bash"]):
+            with self.subTest(name=name):
+                self.write()
+                self.assertEqual(self.batch(tool_calls=[self.call(self.shown, name)]), {})
+        self.write()
+        self.assertEqual(self.batch(tool_calls=[{"tool_response": self.shown}]), {})
+        for name in ("Bash", "PowerShell"):
+            with self.subTest(name=name):
+                self.write()
+                self.assertIs(self.batch(tool_calls=[self.call(self.shown, name)])
+                              .get("continue"), False)
 
     def test_a_discarded_mark_does_not_silence_the_early_warning(self):
         transcript = str(self.transcript([self.identity("claude-sonnet-4-6"),
