@@ -239,10 +239,11 @@ def _read_stdin() -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
-def _keep_draft(paths: storage.Paths, body: str, strings: dict) -> None:
-    """Save a rejected stdin draft, so fixing it does not mean sending it all
-    again. Said on stderr only once it is true; failing to save changes nothing
-    about the rejection. An empty body is not worth a `.baton/` folder."""
+def _keep_draft(paths: storage.Paths, body: str, note: str) -> None:
+    """Save a stdin draft that was not written, so it does not live only in the
+    command that sent it. `note`, what to do with it after this exit, goes to
+    stderr only once it is true; failing to save changes nothing about the
+    failure. An empty body is not worth a `.baton/` folder."""
     if not body.strip():
         return
     try:
@@ -251,7 +252,7 @@ def _keep_draft(paths: storage.Paths, body: str, strings: dict) -> None:
         paths.draft.write_bytes(body.encode("utf-8"))
     except OSError:
         return
-    print(strings["cli"]["draft_kept"].format(path=paths.draft), file=sys.stderr)
+    print(note.format(path=paths.draft), file=sys.stderr)
 
 
 def cmd_write(args) -> int:
@@ -283,7 +284,7 @@ def cmd_write(args) -> int:
         for e in parsed.errors:
             print(f"  - {e}", file=sys.stderr)
         if from_stdin:
-            _keep_draft(paths, raw, strings)
+            _keep_draft(paths, raw, strings["cli"]["draft_kept"])
         return INVALID
 
     if not verdict.fits:
@@ -293,7 +294,7 @@ def cmd_write(args) -> int:
             print(budget.report(verdict, parsed.body, attempt, MAX_ATTEMPTS, strings,
                                 str(paths.document)), file=sys.stderr)
             if from_stdin:
-                _keep_draft(paths, raw, strings)
+                _keep_draft(paths, raw, strings["cli"]["draft_copy"])
             return OVER_BUDGET
         assemble = handoff.assembler(args.mode, root, strings)
         final = _minimal_escape(parsed, strings, cfg, assemble, attempt)
@@ -302,6 +303,8 @@ def cmd_write(args) -> int:
         storage.write_document(paths, final, history_max=cfg["history_max"])
     except (storage.BusyError, storage.StorageError) as exc:
         print(f"baton: {exc}", file=sys.stderr)
+        if from_stdin:
+            _keep_draft(paths, raw, strings["cli"]["draft_safe"])
         return ENVIRONMENT
     session = os.environ.get("BATON_SESSION_ID", "")
     storage.note_author(paths, session,

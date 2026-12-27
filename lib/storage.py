@@ -329,14 +329,27 @@ def _prune(paths: Paths, history_max: int) -> None:
             pass
 
 
+def _stamp(path: Path):
+    """What tells one version of a file from the next; None when it is not there."""
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return st.st_ino, st.st_mtime_ns, st.st_size
+
+
 def write_document(paths: Paths, content: str, history_max: int = 10) -> Path:
     """Write the handoff atomically, rotating the previous one.
 
     Order matters: nothing is touched until the content is ready, and the final
     file appears in one step through os.replace(). A concurrent reader sees the
     old document whole or the new one whole, never one half-written.
+
+    The draft goes once the document is written, unless it changed meanwhile:
+    then it is the body of another session that found this lock taken.
     """
     with _Lock(paths.lock):
+        draft = _stamp(paths.draft)
         try:
             paths.document.parent.mkdir(parents=True, exist_ok=True)
             _rotate(paths, history_max)
@@ -346,7 +359,8 @@ def write_document(paths: Paths, content: str, history_max: int = 10) -> Path:
         except OSError as exc:
             raise StorageError(f"cannot write {paths.document}: {exc}") from exc
         try:
-            paths.draft.unlink(missing_ok=True)
+            if _stamp(paths.draft) == draft:
+                paths.draft.unlink(missing_ok=True)
             paths.attempts.unlink(missing_ok=True)
         except OSError:
             pass

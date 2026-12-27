@@ -7,6 +7,7 @@ import textwrap
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tests.helpers import REPO_ROOT, BaseCase, clean_env
 
@@ -175,6 +176,21 @@ class TestLock(BaseCase):
         p.lock.write_text("another process", encoding="utf-8")
         with self.assertRaises(storage.BusyError):
             storage.write_document(p, "should not\n", history_max=5)
+
+    def test_a_draft_saved_while_another_write_runs_is_not_deleted(self):
+        # A `write --draft -` that found the lock taken saves its body right then,
+        # and the writer holding the lock is about to clean up.
+        p = storage.Paths(self.project)
+        for before in (None, "mine, already read\n"):
+            with self.subTest(before=before):
+                p.ensure_local()
+                p.draft.unlink(missing_ok=True)
+                if before:
+                    p.draft.write_text(before, encoding="utf-8")
+                with mock.patch.object(storage, "_rotate", lambda *_: p.draft.write_text(
+                        "from another session\n", encoding="utf-8")):
+                    storage.write_document(p, "content\n", history_max=5)
+                self.assertEqual(p.draft.read_text(encoding="utf-8"), "from another session\n")
 
 
 class TestEnvironmentErrors(BaseCase):

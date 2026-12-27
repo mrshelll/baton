@@ -206,6 +206,72 @@ class TestWriteFromStdin(Base):
         self.assertEqual(self.draft_path.read_text(encoding="utf-8"), body)
         self.assertIn(str(self.draft_path), p.stderr)
 
+    def hold_the_lock(self):
+        local = self.draft_path.parent
+        local.mkdir(parents=True, exist_ok=True)
+        lock = local / ".lock"
+        lock.write_text("99999", encoding="utf-8")  # fresh: another writer
+        return lock
+
+    def test_a_busy_lock_keeps_the_body_and_the_plain_command_writes_it(self):
+        lock = self.hold_the_lock()
+        body = "## State\nañadí `a.py:1`\n"
+        p = self.cli("write", "--mode", "memory", "--draft", "-", stdin=body)
+        self.assertEqual(p.returncode, ENVIRONMENT, p.stderr)
+        self.assertEqual(self.draft_path.read_text(encoding="utf-8"), body)
+        lock.unlink()
+        p = self.cli("write", "--mode", "memory")
+        self.assertEqual(p.returncode, OK, p.stderr)
+        self.assertIn("añadí `a.py:1`", self.handoff())
+
+    def test_a_storage_error_keeps_the_body_too(self):
+        # A folder where the document goes: the replace fails, `local/` does not.
+        (self.project / ".baton" / "HANDOFF.md").mkdir(parents=True)
+        body = "## State\nx\n"
+        p = self.cli("write", "--mode", "memory", "--draft", "-", stdin=body)
+        self.assertEqual(p.returncode, ENVIRONMENT, p.stderr)
+        self.assertEqual(self.draft_path.read_text(encoding="utf-8"), body)
+        self.assertIn(str(self.draft_path), p.stderr)
+
+    def test_a_busy_lock_says_nothing_of_a_draft_that_came_from_a_file(self):
+        self.hold_the_lock()
+        self.draft("## State\nx\n")
+        p = self.cli("write", "--mode", "memory")
+        self.assertEqual(p.returncode, ENVIRONMENT, p.stderr)
+        self.assertNotIn("draft.md", p.stderr)
+
+    def test_each_exit_gives_its_own_instruction_and_no_other(self):
+        sys.path.insert(0, str(REPO_ROOT))
+        from lib import output
+        lock = self.hold_the_lock()
+        fits = "## State\nx\n"
+        for language in ("en", "es"):
+            claude = self.project / ".claude"
+            claude.mkdir(exist_ok=True)
+            (claude / "baton.json").write_text(f'{{"language": "{language}"}}', encoding="utf-8")
+            strings = output.load_strings(language)
+            texts = {key: strings["cli"][key].format(path=self.draft_path)
+                     for key in ("draft_copy", "draft_kept", "draft_safe")}
+            state = strings["sections"]["state"]
+            for body, code, own in (
+                    (f"## {state}\n" + "x\n" * 300, OVER_BUDGET, "draft_copy"),
+                    ("loose\n" + fits, INVALID, "draft_kept"),
+                    (f"## {state}\nx\n", ENVIRONMENT, "draft_safe")):
+                with self.subTest(language=language, code=code):
+                    p = self.cli("write", "--mode", "memory", "--draft", "-", stdin=body)
+                    self.assertEqual(p.returncode, code, p.stderr)
+                    self.assertEqual([k for k, t in texts.items() if t in p.stderr], [own])
+        self.assertTrue(lock.exists())
+
+    def test_how_to_trim_names_no_tool(self):
+        # The same text answers a draft in a file and one sent through stdin.
+        sys.path.insert(0, str(REPO_ROOT))
+        from lib import output
+        for language in ("en", "es"):
+            text = output.load_strings(language)["budget"]["how_to_trim"]
+            for tool in ("Write", "Edit"):
+                self.assertNotIn(tool, text)
+
     def test_the_kept_draft_is_fixed_in_place_and_written_without_the_flag(self):
         self.cli("write", "--mode", "memory", "--draft", "-", stdin="## Traps\nX\n")
         self.draft("## State\nfixed\n## Traps\nX\n")
