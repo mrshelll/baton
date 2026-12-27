@@ -219,6 +219,8 @@ def _minimal_escape(parsed, strings, cfg, assemble, attempts):
     Keeps the required section, trimmed on WHOLE LINE boundaries, and declares
     it inside the document itself. It is truncation, yes -- but truncation that
     says so, which is the opposite of leaving a half sentence looking whole.
+
+    `assemble` has to be the `memory` one: there is no next step left here.
     """
     slug = strings["required_section"]
     canonical, content = parsed.sections[slug]
@@ -278,7 +280,8 @@ def cmd_write(args) -> int:
             return INVALID
 
     built = handoff.build(raw, args.mode, root, cfg, strings)
-    final, parsed, verdict = built.final, built.parsed, built.verdict
+    final, parsed, verdict, mode = built.final, built.parsed, built.verdict, built.mode
+    downgraded = "downgraded"
     if not parsed.valid:
         print(strings["cli"]["invalid_draft"], file=sys.stderr)
         for e in parsed.errors:
@@ -296,7 +299,9 @@ def cmd_write(args) -> int:
             if from_stdin:
                 _keep_draft(paths, raw, strings["cli"]["draft_copy"])
             return OVER_BUDGET
-        assemble = handoff.assembler(built.mode, root, strings)
+        if mode != document.SAFE_MODE:
+            mode, downgraded = document.SAFE_MODE, "downgraded_trimmed"
+        assemble = handoff.assembler(mode, root, strings)
         final = _minimal_escape(parsed, strings, cfg, assemble, attempt)
 
     try:
@@ -308,7 +313,7 @@ def cmd_write(args) -> int:
         return ENVIRONMENT
     session = os.environ.get("BATON_SESSION_ID", "")
     storage.note_author(paths, session,
-                        document.fingerprint(final, strings["context_section"]), built.mode)
+                        document.fingerprint(final, strings["context_section"]), mode)
     # A compaction with no project loaded left its request at the root, whichever
     # project the handoff turned out to be for.
     storage.withdraw_request(storage.Paths(ctx.root), session)
@@ -316,10 +321,10 @@ def cmd_write(args) -> int:
     m = budget.measure(final)
     print(strings["cli"]["written"].format(path=paths.document))
     print(strings["cli"]["stats"].format(
-        mode=built.mode, lines=m.lines, max_lines=cfg["limits"]["lines"],
+        mode=mode, lines=m.lines, max_lines=cfg["limits"]["lines"],
         chars=m.characters, max_chars=cfg["limits"]["characters"], tokens=m.tokens))
-    if built.mode != args.mode:
-        line = strings["cli"]["downgraded"].format(label=strings["sections"]["next"])
+    if mode != args.mode:
+        line = strings["cli"][downgraded].format(label=strings["sections"]["next"])
         # Already written: an arrow the terminal cannot encode (cp1252) must not
         # turn this exit into a failure.
         encoding = sys.stdout.encoding or "utf-8"

@@ -116,16 +116,22 @@ def _strip_frontmatter(text: str) -> str:
 
 
 def _split_sections(text: str):
-    """Returns (preamble, {label: content}) preserving order."""
+    """Returns (preamble, [(label, contents)]), one entry per label.
+
+    A label written twice, however it is spelled, is one entry under its first
+    spelling, with both contents in order: keeping the last would lose text and
+    say nothing.
+    """
     marks = list(RE_SECTION.finditer(text))
     if not marks:
-        return text.strip(), {}
+        return text.strip(), []
     preamble = text[:marks[0].start()].strip()
     sections = {}
     for i, m in enumerate(marks):
         end = marks[i + 1].start() if i + 1 < len(marks) else len(text)
-        sections[m.group(1)] = text[m.end():end].strip()
-    return preamble, sections
+        _, contents = sections.setdefault(normalize_label(m.group(1)), (m.group(1), []))
+        contents.append(text[m.end():end].strip())
+    return preamble, list(sections.values())
 
 
 def validate_draft(text, mode: str, strings: dict) -> ParsedDraft:
@@ -154,16 +160,16 @@ def validate_draft(text, mode: str, strings: dict) -> ParsedDraft:
         errors.append(strings["errors"]["loose_text"])
 
     sections = {}
-    for label, content in raw.items():
+    for label, contents in raw:
         key = by_label.get(normalize_label(label))
         if key is None:
             errors.append(strings["errors"]["unknown_section"].format(
                 label=label, valid=", ".join(valid_sections.values())))
             continue
         slug, canonical = key
-        if not content or normalize_label(content) in filler:
-            continue
-        sections[slug] = (canonical, content)
+        said = [c for c in contents if c and normalize_label(c) not in filler]
+        if said:
+            sections[slug] = (canonical, "\n\n".join(said))
 
     if strings["required_section"] not in sections:
         errors.append(strings["errors"]["missing_required"].format(label=required))
@@ -252,7 +258,7 @@ def read_sections(text, context_section: str = "Context") -> dict:
     exists so a reader does not have to know which of those two shapes it holds.
     """
     _, sections = _split_sections(extract_body(text, context_section))
-    return sections
+    return {label: "\n\n".join(c for c in contents if c) for label, contents in sections}
 
 
 #: The marks around the handoff the compaction summarizer appends. Defined here,

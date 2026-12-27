@@ -99,6 +99,7 @@
     "written": "baton: traspaso escrito en {path}",
     "stats": "  modo {mode} - {lines}/{max_lines} líneas, {chars}/{max_chars} caracteres (~{tokens} tokens)",
     "downgraded": "  modo continue → memory: «{label}» no cita ningún fichero",
+    "downgraded_trimmed": "  modo continue → memory: «{label}» no cupo",
     "no_draft": "baton: no encuentro el borrador en {path}.\nEscribe ahí SOLO el cuerpo del traspaso (con Write) y repite el comando.",
     "invalid_mode": "baton: modo inválido '{mode}'. Usa: {valid}",
     "invalid_draft": "baton: el borrador no cumple el contrato. No se ha escrito nada.",

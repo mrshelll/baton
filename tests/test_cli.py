@@ -115,6 +115,36 @@ class TestWrite(Base):
         self.assertTrue(storage.delivered_in(
             storage.Paths(self.project), document.fingerprint(self.handoff()), "s1", "memory"))
 
+    def test_a_trimmed_continue_is_written_as_memory_and_says_why(self):
+        # The minimum keeps State alone: `continue` with no next step would send
+        # the next session to work on nothing.
+        sys.path.insert(0, str(REPO_ROOT))
+        from lib import document, storage
+        fat = "## State\n" + "a fairly long filler line\n" * 200
+        env = dict(clean_env(), BATON_SESSION_ID="s1")
+        for mode, tail, said in (
+                ("continue", "## Next step\ndo Y in a.py:1\n", '"Next step" did not fit'),
+                ("continue", "## Next step\nask Miguel\n", '"Next step" names no file'),
+                ("memory", "## Next step\ndo Y in a.py:1\n", None)):
+            with self.subTest(mode=mode, tail=tail):
+                for _ in range(3):
+                    self.draft(fat + tail)
+                    p = subprocess.run(
+                        [sys.executable, str(REPO_ROOT / "scripts" / "baton.py"), "write",
+                         "--mode", mode, "--cwd", str(self.project)],
+                        capture_output=True, text=True, env=env, timeout=60)
+                self.assertEqual(p.returncode, OK, p.stderr)
+                doc = self.handoff()
+                self.assertIn("trimmed by baton", doc)
+                self.assertEqual(document.read_mode(doc), "memory")
+                self.assertTrue(storage.delivered_in(
+                    storage.Paths(self.project), document.fingerprint(doc), "s1", "memory"))
+                receipt = p.stdout.splitlines()
+                self.assertIn("mode memory", receipt[1])
+                self.assertEqual(len(receipt), 3 if said else 2, p.stdout)
+                if said:
+                    self.assertIn(said, receipt[2])
+
     def test_the_downgrade_survives_a_terminal_without_the_arrow(self):
         self.draft("## State\nx\n")
         p = subprocess.run(

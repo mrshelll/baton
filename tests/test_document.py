@@ -46,6 +46,21 @@ class TestValidate(unittest.TestCase):
                 self.assertEqual(len(p.errors), 1, p.errors)
                 self.assertIn("State", p.errors[0])
 
+    def test_a_repeated_section_is_joined_in_order(self):
+        p = self.validate("## Traps\none\n## State\nx\n## traps\nnone\n## TRAPS\n\n## Traps\ntwo\n")
+        self.assertTrue(p.valid, p.errors)
+        self.assertEqual(p.body, "## State\nx\n\n## Traps\none\n\ntwo\n")
+        self.assertEqual(p.sections["traps"], ("Traps", "one\n\ntwo"))
+
+    def test_a_repeated_state_counts_when_one_of_them_says_something(self):
+        for body in ("## State\nx\n## State\nnone\n", "## State\nnone\n## State\nx\n"):
+            with self.subTest(body=body):
+                self.assertEqual(self.validate(body).body, "## State\nx\n")
+
+    def test_a_repeated_unknown_section_is_one_error(self):
+        p = self.validate("## State\nx\n## Loose notes\ny\n## Loose notes\nz\n")
+        self.assertEqual(len(p.errors), 1, p.errors)
+
     def test_filler_does_not_excuse_an_unknown_section(self):
         self.assertFalse(self.validate("## State\nx\n## Loose notes\nnone\n").valid)
 
@@ -141,6 +156,11 @@ class TestCompose(unittest.TestCase):
         text = self.compose(body="## State\nmy state\n")
         self.assertIn("my state", document.extract_body(text))
         self.assertNotIn("## Context", document.extract_body(text))
+
+    def test_read_sections_joins_a_repeated_label(self):
+        text = self.compose(body="## State\none\n## Traps\ny\n## Blockers\n\n## state\ntwo\n")
+        self.assertEqual(document.read_sections(text),
+                         {"State": "one\n\ntwo", "Traps": "y", "Blockers": ""})
 
     def test_the_fingerprint_ignores_the_git_context(self):
         # Two handoffs with the same body and different git are the SAME
