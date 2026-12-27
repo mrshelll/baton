@@ -358,7 +358,7 @@ class TestColdStart(Base):
         import subprocess
         return subprocess.run(
             [sys.executable, str(REPO_ROOT / "scripts" / "baton.py"), *args],
-            capture_output=True, text=True, cwd=str(where), timeout=60,
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, cwd=str(where), timeout=60,
             env={**os.environ, "LC_ALL": "C"})
 
     def setUp(self):

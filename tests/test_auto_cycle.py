@@ -129,7 +129,8 @@ class TestStop(Base):
         draft.write_text("## State\nwritten by hand\n", encoding="utf-8")
         p = subprocess.run([sys.executable, str(REPO_ROOT / "scripts" / "baton.py"),
                             "write", "--mode", "memory", *args],
-                           capture_output=True, text=True, cwd=str(self.project), timeout=60,
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                           cwd=str(self.project), timeout=60,
                            env=dict(clean_env(), BATON_SESSION_ID=session))
         self.assertEqual(p.returncode, 0, p.stderr)
 

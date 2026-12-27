@@ -268,7 +268,8 @@ class TestDeliveryRegister(Base):
         paths.draft.write_text("## State\nmine\n", encoding="utf-8")
         from tests.helpers import clean_env
         p = subprocess.run([sys.executable, str(REPO_ROOT / "scripts" / "baton.py"), "write", "--mode", "memory"],
-                           capture_output=True, text=True, cwd=str(self.project), timeout=60,
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                           cwd=str(self.project), timeout=60,
                            env=dict(clean_env(), BATON_SESSION_ID="test-session"))
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertNotIn("hookSpecificOutput", self.start(source="resume")[1])

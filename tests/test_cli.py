@@ -1,6 +1,7 @@
 """The CLI: exit codes are the protocol with the model."""
 import json
 import os
+import socket
 import subprocess
 import sys
 import unittest
@@ -181,7 +182,7 @@ class TestWrite(Base):
             p = subprocess.run(
                 [sys.executable, str(REPO_ROOT / "scripts" / "baton.py"), "write",
                  "--mode", "continue", "--cwd", str(self.project)],
-                capture_output=True, text=True, env=env, timeout=60)
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env, timeout=60)
         self.assertEqual(p.returncode, OK, p.stderr)
         self.assertIn("trimmed by baton", self.handoff())
         self.assertEqual(document.read_mode(self.handoff()), "memory")
@@ -207,7 +208,8 @@ class TestWrite(Base):
                     p = subprocess.run(
                         [sys.executable, str(REPO_ROOT / "scripts" / "baton.py"), "write",
                          "--mode", mode, "--cwd", str(self.project)],
-                        capture_output=True, text=True, env=env, timeout=60)
+                        stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env,
+                        timeout=60)
                 self.assertEqual(p.returncode, OK, p.stderr)
                 doc = self.handoff()
                 self.assertIn("trimmed by baton", doc)
@@ -246,7 +248,8 @@ class TestWrite(Base):
         p = subprocess.run(
             [sys.executable, str(REPO_ROOT / "scripts" / "baton.py"), "write",
              "--mode", "continue", "--cwd", str(self.project)],
-            capture_output=True, timeout=60, env=dict(clean_env(), PYTHONIOENCODING="cp1252"))
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=60,
+            env=dict(clean_env(), PYTHONIOENCODING="cp1252"))
         self.assertEqual(p.returncode, OK, p.stderr)
         self.assertNotIn(b"Traceback", p.stderr)
 
@@ -257,7 +260,8 @@ class TestWrite(Base):
             ["sh", "-c", 'exec "$@" >&-', "sh", sys.executable,
              str(REPO_ROOT / "scripts" / "baton.py"), "write", "--mode", "continue",
              "--cwd", str(self.project)],
-            stderr=subprocess.PIPE, text=True, timeout=60, env=clean_env())
+            stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=60,
+            env=clean_env())
         self.assertEqual(p.returncode, OK, p.stderr)
         self.assertIn("mode: memory", self.handoff())
 
@@ -601,6 +605,123 @@ class TestWriteFromStdin(Base):
         self.assertEqual(p.returncode, INVALID)
         self.assertFalse(self.draft_path.exists())
         self.assertNotIn(str(self.draft_path), p.stderr)
+
+
+class TestABodyWithoutTheFlag(Base):
+    """`write` with no `--draft` and a body on stdin anyway: whoever sent it
+    means that one, not the draft an earlier rejection left."""
+
+    OLD, NEW = "## State\nthe old one\n", "## State\nthe new one\n"
+
+    def setUp(self):
+        super().setUp()
+        self.draft_path = self.project / ".baton" / "local" / "draft.md"
+
+    def write(self, *args, **run):
+        run.setdefault("stdin", subprocess.DEVNULL)
+        return subprocess.run(
+            [sys.executable, str(REPO_ROOT / "scripts" / "baton.py"), "write", "--mode", "memory",
+             "--cwd", str(self.project), *args],
+            capture_output=True, text=True, env=clean_env(), timeout=20, **run)
+
+    def send(self, body, how, *args):
+        """`body` waiting on stdin before the command starts: `<<` is a file in
+        some shells and a pipe in others."""
+        if how == "heredoc":
+            return subprocess.run(
+                ["sh", "-c", f"\"$@\" <<'BATON_DRAFT'\n{body}BATON_DRAFT\n", "sh", sys.executable,
+                 str(REPO_ROOT / "scripts" / "baton.py"), "write", "--mode", "memory",
+                 "--cwd", str(self.project), *args],
+                capture_output=True, text=True, env=clean_env(), timeout=20)
+        if how == "file":
+            path = self.project / "sent.md"
+            path.write_text(body, encoding="utf-8")
+            with path.open("rb") as f:
+                return self.write(*args, stdin=f)
+        r, w = os.pipe()
+        try:
+            os.write(w, body.encode("utf-8"))
+            os.close(w)
+            return self.write(*args, stdin=r)
+        finally:
+            os.close(r)
+
+    def assert_written(self, p, body):
+        self.assertEqual(p.returncode, OK, p.stderr)
+        self.assertTrue(self.handoff().endswith(body), self.handoff())
+
+    def test_it_is_written_and_not_the_older_draft(self):
+        for how in ("heredoc", "file", "pipe"):
+            with self.subTest(how=how):
+                self.draft(self.OLD)
+                self.assert_written(self.send(self.NEW, how), self.NEW)
+                self.assertFalse(self.draft_path.exists())
+
+    def test_another_body_after_a_busy_lock(self):
+        self.draft_path.parent.mkdir(parents=True)
+        lock = self.draft_path.parent / ".lock"
+        for how in ("heredoc", "file", "pipe"):
+            with self.subTest(how=how):
+                lock.write_text("99999", encoding="utf-8")
+                self.assertEqual(self.send(self.OLD, how, "--draft", "-").returncode, ENVIRONMENT)
+                self.assertEqual(self.draft_path.read_text(encoding="utf-8"), self.OLD)
+                lock.unlink()
+                self.assert_written(self.send(self.NEW, how), self.NEW)
+
+    def test_a_short_body_after_two_rejections_for_size(self):
+        # Read from the draft it would be the third failure: the fat one, trimmed,
+        # over a good handoff.
+        fat = "## State\n" + "a fairly long filler line\n" * 200
+        for how in ("heredoc", "file", "pipe"):
+            with self.subTest(how=how):
+                for _ in range(2):
+                    self.assertEqual(self.send(fat, how, "--draft", "-").returncode, OVER_BUDGET)
+                p = self.send(self.NEW, how)
+                self.assert_written(p, self.NEW)
+                self.assertEqual(len(p.stdout.splitlines()), 2, p.stdout)
+
+    def test_a_refusal_treats_it_like_one_sent_with_the_flag(self):
+        self.draft(self.OLD)
+        p = self.send("## Traps\nX\n", "file")
+        self.assertEqual(p.returncode, INVALID)
+        self.assertEqual(self.draft_path.read_text(encoding="utf-8"), "## Traps\nX\n")
+        self.assertIn(str(self.draft_path), p.stderr)
+        p = self.send(self.NEW, "file", "--mode", "whatever")
+        self.assertEqual(p.returncode, INVALID)
+        self.assertIn("this body was not saved", p.stderr)
+
+    def test_without_a_body_the_draft_is_written(self):
+        used = self.project / "read already.md"
+        used.write_text(self.NEW, encoding="utf-8")
+        with used.open("rb") as at_the_end:
+            at_the_end.seek(0, os.SEEK_END)
+            for name, run in (("no stdin", lambda: self.write()),
+                              ("closed", lambda: self.write(
+                                  stdin=None, preexec_fn=lambda: os.close(0))),
+                              ("at its end", lambda: self.write(stdin=at_the_end)),
+                              ("empty pipe", lambda: self.send("", "pipe")),
+                              ("blank pipe", lambda: self.send(" \n\n", "pipe")),
+                              ("blank file", lambda: self.send("\n", "file"))):
+                with self.subTest(stdin=name):
+                    self.draft(self.OLD)
+                    self.assert_written(run(), self.OLD)
+
+    def test_an_open_stdin_that_never_writes_is_not_waited_for(self):
+        pipe, pair = os.pipe(), socket.socketpair()
+        self.addCleanup(lambda: [os.close(fd) for fd in pipe] + [s.close() for s in pair])
+        for name, stdin in (("pipe", pipe[0]), ("socket", pair[0])):
+            with self.subTest(stdin=name):
+                self.draft(self.OLD)
+                self.assert_written(self.write(stdin=stdin), self.OLD)
+
+    def test_a_draft_given_by_path_never_looks_at_stdin(self):
+        mine = self.project / "my draft.md"
+        mine.write_text(self.OLD, encoding="utf-8")
+        for how in ("heredoc", "file", "pipe"):
+            with self.subTest(how=how):
+                self.assert_written(self.send(self.NEW, how, "--draft", str(mine)), self.OLD)
+        self.assertEqual(self.send(self.NEW, "file", "--draft", str(mine) + ".gone").returncode,
+                         INVALID)
 
 
 class TestTheDurationOfAWrite(Base):

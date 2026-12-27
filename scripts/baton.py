@@ -23,7 +23,9 @@ import contextlib
 import io
 import json
 import os
+import select
 import shutil
+import stat
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -271,6 +273,27 @@ def _read_stdin() -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
+def _unannounced_body() -> str:
+    """The body on stdin of a `write` that names no draft, or "". A heredoc whose
+    `--draft -` was forgotten must not lose to an older draft on disk.
+
+    An open stdin nobody writes to would hang the command, so it is read only
+    when something is known to be waiting: a file with bytes left (`<<` in some
+    shells) or a pipe that is ready. Anything else is no body. Never raises."""
+    try:
+        if os.name == "nt":  # `select` takes only sockets there
+            return ""
+        info = os.fstat(0)
+        if stat.S_ISREG(info.st_mode):
+            waiting = os.lseek(0, 0, os.SEEK_CUR) < info.st_size
+        else:
+            waiting = stat.S_ISFIFO(info.st_mode) and bool(select.select([0], [], [], 0)[0])
+        body = _read_stdin() if waiting else ""
+    except Exception:  # noqa: BLE001 - a stdin nobody can read holds no body
+        return ""
+    return body if body.strip() else ""
+
+
 def _keep_draft(paths: storage.Paths, body: str, note: str) -> bool:
     """Save a stdin draft that was not written, so it does not live only in the
     command that sent it. `note`, what to do with it after this exit, goes to
@@ -294,7 +317,8 @@ def cmd_write(args) -> int:
     if code:
         return code
     root, cfg, paths, strings = ctx.target.path, ctx.cfg, ctx.paths, ctx.strings
-    from_stdin = args.draft == "-"
+    unannounced = "" if args.draft else _unannounced_body()
+    from_stdin = args.draft == "-" or bool(unannounced)
     if args.mode not in document.MODES:
         print(strings["cli"]["invalid_mode"].format(
             mode=args.mode, valid=" or ".join(document.MODES)), file=sys.stderr)
@@ -303,7 +327,7 @@ def cmd_write(args) -> int:
         return INVALID
 
     if from_stdin:
-        raw = _read_stdin()
+        raw = unannounced or _read_stdin()
     else:
         draft_path = Path(args.draft) if args.draft else paths.draft
         try:
@@ -807,7 +831,8 @@ def main(argv=None) -> int:
                        help="continue (a task is half done) or memory (context only)")
     write.add_argument("--draft", default=None,
                        help="draft path, or - to read it from stdin "
-                            "(defaults to .baton/local/draft.md)")
+                            "(defaults to the body on stdin, if there is one, "
+                            "else .baton/local/draft.md)")
     write.add_argument("--keep-going", action="store_true",
                        help="the turn goes on after the write instead of ending there")
     show = with_cwd("show", "the current handoff and what injecting it costs", cmd_show)

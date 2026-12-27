@@ -111,10 +111,12 @@ class BaseCase(unittest.TestCase):
         return base
 
     def cli(self, *args, stdin=None):
+        # Never the runner's own stdin: `write` looks for a body there.
+        source = {"stdin": subprocess.DEVNULL} if stdin is None else {"input": stdin}
         return subprocess.run(
             [sys.executable, str(REPO_ROOT / "scripts" / "baton.py"), *args,
              "--cwd", str(self.project)],
-            input=stdin, capture_output=True, text=True, env=clean_env(), timeout=60,
+            capture_output=True, text=True, env=clean_env(), timeout=60, **source,
         )
 
     # -- transcripts -------------------------------------------------------
